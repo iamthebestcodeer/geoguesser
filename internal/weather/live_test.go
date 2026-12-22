@@ -22,6 +22,9 @@ func TestLive(t *testing.T) {
 			continue
 		}
 		l := w.Layers(geo.LatLon{Lat: 40.8767, Lon: -73.5264}, float64(day.Unix()))
+		if len(l) > 0 && l[0].Humidity == 0 {
+			t.Error("no humidity")
+		}
 		if len(l) == 0 {
 			t.Errorf("%s: no layers", day.Format(time.DateOnly))
 			continue

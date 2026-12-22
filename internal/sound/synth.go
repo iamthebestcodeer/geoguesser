@@ -18,6 +18,7 @@ type Source struct {
 	Pitch float64 // Hz of the blades passing
 	Gain  float64 // 1 for a light propeller aircraft
 	Air   *Air    // between it and the ground
+	Tone  bool    // a lone note without harmonics
 }
 
 // SynthRate is the sample rate of simulated clips.
@@ -39,6 +40,9 @@ func Synthesize(sources []Source, at func(*Path) Vec, start, seconds, noise floa
 		for h := range amp {
 			amp[h] = math.Pow(float64(h+1), -0.8) * (0.6 + 0.8*rng.Float64())
 			phase[h] = rng.Float64()
+			if s.Tone && h > 0 {
+				amp[h] = 0
+			}
 			sum += amp[h]
 		}
 		turn := 0.0

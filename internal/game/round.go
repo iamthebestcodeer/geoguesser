@@ -132,12 +132,16 @@ func Record(tracks []flights.Track, spot geo.LatLon, start float64, terrain *geo
 	var src []sound.Source
 	for _, t := range r.Tracks {
 		k := t.Meta.Kind()
-		if k == flights.Jet {
-			continue
-		}
 		pitch, gain := 72+70*rng.Float64(), 0.6+0.8*rng.Float64()
+		if k == flights.Jet {
+			// Few whine, and more faintly. The roar of the rest is left out.
+			if rng.IntN(4) > 0 {
+				continue
+			}
+			pitch, gain = 280+300*rng.Float64(), 0.1+0.3*rng.Float64()
+		}
 		for _, p := range sound.Paths(t.Points) {
-			src = append(src, sound.Source{Path: p, Pitch: pitch, Gain: gain, Air: real})
+			src = append(src, sound.Source{Path: p, Pitch: pitch, Gain: gain, Air: real, Tone: k == flights.Jet})
 		}
 	}
 	r.Clip = sound.Synthesize(src, func(p *sound.Path) sound.Vec { return ear(p, spot, terrain) },

@@ -17,6 +17,7 @@ import (
 	"geoguesser/internal/flights"
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
+	"geoguesser/internal/sound"
 	"geoguesser/internal/weather"
 )
 
@@ -248,6 +249,9 @@ func TestRecordOwn(t *testing.T) {
 	a.terrain = geo.FlatTerrain()
 	made := testRound(store, float64(time.Now().UnixMilli())/1000)
 	a.backend = audiocapture.NewSliceBackend(audiocapture.Format{SampleRate: made.Clip.Rate, Channels: 1}, made.Clip.Samples)
+	// It delivers all at once, so the clock has to stand still.
+	a.wall = func() time.Time { return time.UnixMilli(int64(made.Clip.Start*1000) + 100) }
+	a.dir = t.TempDir()
 	tt := start(t, a)
 	if err := tt.Click("Record here"); err != nil {
 		t.Fatal(err)
@@ -256,8 +260,7 @@ func TestRecordOwn(t *testing.T) {
 	if a.failure != nil {
 		t.Fatal(a.failure)
 	}
-	// The fake microphone delivers at once, so its clock is only roughly right.
-	if d := geo.Distance(a.answer.Spot, made.Spot); d > 400 {
+	if d := geo.Distance(a.answer.Spot, made.Spot); d > 100 {
 		t.Errorf("solver is %.0f m off", d)
 	}
 	a.pin.Set(made.Spot)
@@ -267,5 +270,77 @@ func TestRecordOwn(t *testing.T) {
 	}
 	if a.phase.Peek() != revealed || a.rounds.Peek() != 0 || !tt.HasText("Solver: ") {
 		t.Errorf("phase %v, texts %q", a.phase.Peek(), tt.Texts())
+	}
+	shoot(t, tt, "5-own")
+	// It tells what passed, and shows the curve of the one clicked.
+	if len(a.passed) == 0 || a.passed[0].score < 14 || !tt.HasText("What passed you") {
+		t.Fatalf("passed %+v, texts %q", a.passed, tt.Texts())
+	}
+	if err := tt.Click("Show " + a.passed[0].name); err != nil {
+		t.Fatal(err)
+	}
+	if a.picked.Peek() != a.passed[0].hex {
+		t.Errorf("picked %x", a.picked.Peek())
+	}
+	// The recording is kept, but not where it was made.
+	kept, _, err := loadLast(a.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Start != a.round.Clip.Start || len(kept.Samples) != len(a.round.Clip.Samples) {
+		t.Errorf("kept %d samples from %f, want %d from %f", len(kept.Samples), kept.Start, len(a.round.Clip.Samples), a.round.Clip.Start)
+	}
+	if files, _ := os.ReadDir(lastDir(a.dir)); len(files) != 2 {
+		t.Errorf("left %v", files)
+	}
+}
+
+// A computer that sleeps leaves a hole; only what came before it is in time.
+func TestRecordEndsAtGap(t *testing.T) {
+	a := newApp(traffic(t))
+	a.backend = audiocapture.NewToneBackend(100, 0.2, audiocapture.Format{SampleRate: recordRate, Channels: 1}, 60*recordRate, false)
+	begin, reads := time.Now(), 0
+	a.wall = func() time.Time {
+		reads++
+		if reads > 100 {
+			return begin.Add(time.Hour)
+		}
+		return begin
+	}
+	clip, err := a.listen(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := clip.Duration(); d <= 0 || d > 10 {
+		t.Errorf("kept %.1f s", d)
+	}
+}
+
+// With nothing to hear, it says so instead of naming a spot.
+func TestRecordNothing(t *testing.T) {
+	store := traffic(t)
+	a := newApp(store)
+	a.terrain = geo.FlatTerrain()
+	begin := float64(time.Now().UnixMilli()) / 1000
+	noise := sound.Synthesize(nil, nil, begin, 150, 3, 5)
+	a.backend = audiocapture.NewSliceBackend(audiocapture.Format{SampleRate: noise.Rate, Channels: 1}, noise.Samples)
+	a.wall = func() time.Time { return time.UnixMilli(int64(begin*1000) + 100) }
+	tt := start(t, a)
+	if err := tt.Click("Record here"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "solver", func() bool { return a.solving.Peek() == 1 })
+	if a.failure == nil {
+		t.Errorf("placed noise, score %.1f, others %+v", a.answer.Score, a.answer.Others)
+	}
+	a.pin.Set(geo.LatLon{Lat: 41.9, Lon: -72.1}) // far from all the traffic
+	tt.Frame()
+	if err := tt.Click("I am here"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	shoot(t, tt, "6-nothing")
+	if !tt.HasText("No aircraft came within") || !tt.HasText("The solver could not place it.") || tt.HasText("km off") {
+		t.Errorf("texts %q", tt.Texts())
 	}
 }

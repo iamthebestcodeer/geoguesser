@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -37,6 +38,7 @@ const (
 // on the UI thread; other goroutines go through post.
 type app struct {
 	store   *flights.Store
+	dir     string // where the last recording is kept; empty to not keep it
 	terrain *geo.Terrain
 	tiles   *tiles
 	weather *weather.Weather // nil until fetched
@@ -46,6 +48,8 @@ type app struct {
 	level   *ui.Signal[int]
 	feed    *ui.Signal[string]
 	message *ui.Signal[string]
+	mics    *ui.Signal[[]audiocapture.Device]
+	mic     *ui.Signal[string] // ID of the chosen one
 	air     *ui.Signal[string] // what is wrong with the weather, if anything
 	ready   *ui.Signal[bool]   // terrain is loaded
 	camera  *ui.Signal[camera]
@@ -60,13 +64,16 @@ type app struct {
 
 	round   *game.Round
 	planes  []plane
-	ridges  *sound.Ridges
+	hum     *sound.Ridges
+	tone    *sound.Ridges
+	passed  []pass // what came by the player's own recording, once its spot is known
 	picture *ui.Bitmap
 	player  *audio.Player
 	answer  solver.Answer
 	failure error
-	cancel  context.CancelFunc // ends the solver or the recording
-	backend audiocapture.Backend
+	cancel  context.CancelFunc   // ends the solver or the recording
+	backend audiocapture.Backend // nil for MyGo's own
+	wall    func() time.Time     // the clock recordings are stamped with
 }
 
 // plane is an aircraft of the round.
@@ -79,11 +86,14 @@ type plane struct {
 func newApp(store *flights.Store) *app {
 	return &app{
 		store:   store,
+		wall:    time.Now,
 		phase:   ui.NewSignal(idle),
 		level:   ui.NewSignal(int(game.Easy)),
 		feed:    ui.NewSignal("Connecting to the flight feed"),
 		message: ui.NewSignal(""),
 		air:     ui.NewSignal(""),
+		mics:    ui.NewSignalFunc([]audiocapture.Device(nil), slices.Equal),
+		mic:     ui.NewSignal(""),
 		ready:   ui.NewSignal(false),
 		camera:  ui.NewSignal(home),
 		pin:     ui.NewSignal(geo.LatLon{}),
@@ -114,6 +124,8 @@ func runApp() error {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	a := newApp(store)
+	a.dir = dir
+	a.backend = newBackend()
 	a.tiles = newTiles(dir, func() { a.post(a.changed) })
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
@@ -125,6 +137,7 @@ func runApp() error {
 				go a.collect(ctx)
 				go a.loadTerrain(ctx, dir)
 				go a.followWeather(ctx)
+				go a.followMicrophones(ctx)
 			}),
 		})
 	})
@@ -201,7 +214,7 @@ func (a *app) clear() {
 		a.player.Stop()
 		a.player = nil
 	}
-	a.round, a.planes, a.ridges, a.picture = nil, nil, nil, nil
+	a.round, a.planes, a.hum, a.tone, a.passed, a.picture = nil, nil, nil, nil, nil, nil
 	a.answer, a.failure = solver.Answer{}, nil
 	a.pin.Set(geo.LatLon{})
 	a.picked.Set(0)
@@ -237,13 +250,10 @@ func (a *app) newRound() {
 // open measures a round's recording and shows it. It runs off the UI thread.
 func (a *app) open(r game.Round) {
 	spec := sound.Analyze(r.Clip)
-	ridges, img := spec.Ridge(0), spectrogramImage(spec)
-	var planes []plane
-	for _, t := range r.Tracks {
-		planes = append(planes, plane{t, t.Meta.Kind(), sound.Paths(t.Points)})
-	}
+	hum, tone, img := spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0), spectrogramImage(spec)
+	planes := planesOf(r.Tracks)
 	a.post(func() {
-		a.round, a.planes, a.ridges, a.picture = &r, planes, ridges, ui.NewBitmap(img)
+		a.round, a.planes, a.hum, a.tone, a.picture = &r, planes, hum, tone, ui.NewBitmap(img)
 		a.player = audio.NewSound(r.Clip.Rate, 1, r.Clip.Samples).NewPlayer()
 		a.phase.Set(guessing)
 		if r.Known {
@@ -270,6 +280,9 @@ func (a *app) solve(r game.Round) {
 			if ctx.Err() != nil {
 				return // another round began
 			}
+			if err == nil && ans.Doubtful() {
+				err = errDoubtful
+			}
 			a.answer, a.failure = ans, err
 			a.solving.Set(1)
 			if !r.Known && err == nil {
@@ -280,6 +293,9 @@ func (a *app) solve(r game.Round) {
 	}()
 }
 
+// errDoubtful stands in for an answer that would only mislead.
+var errDoubtful = errors.New("I couldn't make out an aircraft clearly enough to tell where this is")
+
 // guess settles the round with the pin.
 func (a *app) guess() {
 	pin := a.pin.Peek()
@@ -288,6 +304,7 @@ func (a *app) guess() {
 	}
 	if !a.round.Known { // the player's own recording: the pin is the truth
 		a.round.Spot = pin
+		a.passed = passing(a.planes, pin, a.terrain, a.airOver(pin), a.hum, a.tone)
 	} else {
 		a.total.Update(func(n int) int { return n + game.Points(geo.Distance(pin, a.round.Spot)) })
 		a.rounds.Update(func(n int) int { return n + 1 })
@@ -344,7 +361,39 @@ const (
 	recordRate = 16000
 	minRecord  = 30 * time.Second
 	maxRecord  = 20 * time.Minute
+	longestGap = 5.0 // seconds without sound before a recording ends
+	silent     = -95 // dB; even a quiet room on a poor microphone gives more
 )
+
+// followMicrophones keeps up with microphones being plugged in and muted.
+func (a *app) followMicrophones(ctx context.Context) {
+	for {
+		found := a.microphones()
+		a.post(func() { a.setMicrophones(found) })
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+func (a *app) microphones() []audiocapture.Device {
+	list := audiocapture.Devices
+	if a.backend != nil {
+		list = a.backend.Devices
+	}
+	all, _ := list() // on failure there is nothing to choose from, which shows
+	return slices.DeleteFunc(all, func(d audiocapture.Device) bool { return d.Kind != audiocapture.KindMicrophone })
+}
+
+func (a *app) setMicrophones(found []audiocapture.Device) {
+	a.mics.Set(found)
+	if len(found) > 0 && !slices.ContainsFunc(found, func(d audiocapture.Device) bool { return d.ID == a.mic.Peek() }) {
+		best := max(0, slices.IndexFunc(found, func(d audiocapture.Device) bool { return d.IsDefault }))
+		a.mic.Set(found[best].ID)
+	}
+}
 
 // record listens through the microphone until stopped. Recordings are only
 // ever made here, never loaded, so the app places its own user and no one else.
@@ -353,9 +402,15 @@ func (a *app) record() {
 	a.phase.Set(recording)
 	ctx, cancel := context.WithTimeout(context.Background(), maxRecord)
 	a.cancel = cancel
+	mic, name := a.mic.Peek(), ""
+	for _, m := range a.mics.Peek() {
+		if m.ID == mic {
+			name = m.Name
+		}
+	}
 	go func() {
 		defer cancel()
-		clip, err := a.listen(ctx)
+		clip, err := a.listen(ctx, mic)
 		if err == nil && clip.Duration() < minRecord.Seconds() {
 			err = fmt.Errorf("record at least %d seconds, best with an aircraft passing", int(minRecord.Seconds()))
 		}
@@ -367,6 +422,11 @@ func (a *app) record() {
 			return
 		}
 		a.post(func() { a.phase.Set(preparing) })
+		if a.dir != "" {
+			if err := saveLast(a.dir, clip, name); err != nil {
+				a.post(func() { a.message.Set("The recording could not be kept: " + err.Error()) })
+			}
+		}
 		// Reports of the last seconds are still coming in.
 		end := clip.Start + clip.Duration()
 		for range 10 {
@@ -379,10 +439,10 @@ func (a *app) record() {
 	}()
 }
 
-func (a *app) listen(ctx context.Context) (sound.Clip, error) {
+func (a *app) listen(ctx context.Context, mic string) (sound.Clip, error) {
 	format := audiocapture.Format{SampleRate: recordRate, Channels: 1}
 	// No high-pass, gate or gain: the hum is quiet, low and what matters.
-	rec, err := audiocapture.Open(audiocapture.Options{Format: format, Backend: a.backend})
+	rec, err := audiocapture.Open(audiocapture.Options{Format: format, Backend: a.backend, DeviceID: mic, BufferDuration: time.Minute})
 	if err != nil {
 		return sound.Clip{}, err
 	}
@@ -392,20 +452,28 @@ func (a *app) listen(ctx context.Context) (sound.Clip, error) {
 	}
 	clip := sound.Clip{Rate: recordRate}
 	buf := make([]float32, recordRate/10)
-	shown := -1
+	shown, last := -1, 0.0
 	for {
 		n, err := rec.ReadFloat32(ctx, buf)
 		if n > 0 {
+			now := float64(a.wall().UnixMilli()) / 1000
 			if clip.Samples == nil {
-				clip.Start = float64(time.Now().UnixMilli())/1000 - float64(n)/recordRate
+				clip.Start = now - float64(n)/recordRate
+			} else if now-last > longestGap {
+				return clip, nil // the computer slept, and what follows would be out of time
 			}
+			last = now
 			clip.Samples = append(clip.Samples, buf[:n]...)
 			if s := len(clip.Samples) / recordRate; s != shown {
 				shown = s
 				level := rec.Level().RMSDB
 				a.post(func() {
 					if a.phase.Peek() == recording {
-						a.message.Set(fmt.Sprintf("%d:%02d recorded, level %.0f dB", s/60, s%60, level))
+						text := fmt.Sprintf("%d:%02d recorded, level %.0f dB", s/60, s%60, level)
+						if level < silent {
+							text = fmt.Sprintf("%d:%02d recorded, but the microphone gives only silence. It may be muted.", s/60, s%60)
+						}
+						a.message.Set(text)
 					}
 				})
 			}
@@ -430,23 +498,25 @@ func (a *app) stopRecording() {
 }
 
 const (
-	lowShown  = 40.0 // Hz
-	highShown = 340.0
+	lowShown  = 40.0  // Hz
+	highShown = 600.0 // jets whine up there
+	pooled    = 2     // bins to a row of the picture
 )
 
 // spectrogramImage colors how far each frequency stands out.
 func spectrogramImage(s *sound.Spectrogram) *image.RGBA {
 	lo, hi := int(math.Round(lowShown/sound.BinWidth)), int(math.Round(highShown/sound.BinWidth))
-	img := image.NewRGBA(image.Rect(0, 0, max(1, len(s.Frames)), hi-lo))
+	img := image.NewRGBA(image.Rect(0, 0, max(1, len(s.Frames)), (hi-lo)/pooled))
 	ramp := []color.RGBA{{12, 16, 24, 255}, {24, 40, 62, 255}, {52, 92, 120, 255}, {150, 178, 168, 255}, {255, 236, 190, 255}}
 	for x, f := range s.Frames {
-		for b := lo; b < hi; b++ {
-			v := float64(f[b]+0.8) / 4.2 * float64(len(ramp)-1)
+		for y := range (hi - lo) / pooled {
+			b := lo + y*pooled
+			v := float64(slices.Max(f[b:b+pooled])+0.3) / 4.2 * float64(len(ramp)-1)
 			v = min(max(v, 0), float64(len(ramp)-1)-1e-6)
 			i, g := int(v), v-math.Floor(v)
 			c, d := ramp[i], ramp[i+1]
 			m := func(p, q uint8) uint8 { return uint8(float64(p)*(1-g) + float64(q)*g) }
-			img.SetRGBA(x, hi-1-b, color.RGBA{m(c.R, d.R), m(c.G, d.G), m(c.B, d.B), 255})
+			img.SetRGBA(x, (hi-lo)/pooled-1-y, color.RGBA{m(c.R, d.R), m(c.G, d.G), m(c.B, d.B), 255})
 		}
 	}
 	return img
@@ -458,39 +528,50 @@ type fit struct {
 	heard []sound.Heard
 	pitch float64
 	score float64
+	tone  bool // without harmonics
 }
 
 func (a *app) fit(pin geo.LatLon, hex uint32) (fit, bool) {
 	if a.round == nil || a.terrain == nil || hex == 0 || pin == (geo.LatLon{}) {
 		return fit{}, false
 	}
-	n := len(a.ridges.Frames)
+	p, ok := a.plane(hex)
+	if !ok {
+		return fit{}, false
+	}
+	return fitPlane(p, pin, a.terrain, a.airOver(pin), a.hum, a.tone)
+}
+
+func (a *app) airOver(at geo.LatLon) *sound.Air {
+	return a.weather.Air(at, a.round.Clip.Start+a.round.Clip.Duration()/2)
+}
+
+func fitPlane(p plane, at geo.LatLon, terrain *geo.Terrain, air *sound.Air, hum, tone *sound.Ridges) (fit, bool) {
+	ridges, band := hum, sound.Hum
+	if p.kind == flights.Jet {
+		ridges, band = tone, sound.Tone
+	}
+	n := len(ridges.Frames)
 	weight, acc := make([]float32, n), make([]float32, sound.Pitches)
 	var best fit
-	air := a.weather.Air(pin, a.round.Clip.Start+a.round.Clip.Duration()/2)
-	for _, p := range a.planes {
-		if p.track.Hex != hex {
-			continue
+	for _, path := range p.paths {
+		x, y := path.Frame.XY(at)
+		h := make([]sound.Heard, n)
+		path.Hear(sound.Vec{X: x, Y: y, Z: terrain.Elevation(at) + 1.5}, ridges.Start, sound.FrameHop, air, h)
+		near := math.Inf(1)
+		for _, v := range h {
+			if v.OK {
+				near = min(near, v.Distance)
+			}
 		}
-		for _, path := range p.paths {
-			x, y := path.Frame.XY(pin)
-			h := make([]sound.Heard, n)
-			path.Hear(sound.Vec{X: x, Y: y, Z: a.terrain.Elevation(pin) + 1.5}, a.ridges.Start, sound.FrameHop, air, h)
-			near := math.Inf(1)
-			for _, v := range h {
-				if v.OK {
-					near = min(near, v.Distance)
-				}
+		for i, v := range h {
+			weight[i] = 0
+			if v.OK {
+				weight[i] = float32(near / v.Distance)
 			}
-			for i, v := range h {
-				weight[i] = 0
-				if v.OK {
-					weight[i] = float32(near / v.Distance)
-				}
-			}
-			if s, k := a.ridges.Match(h, weight, acc); best.heard == nil || float64(s) > best.score {
-				best = fit{h, sound.PitchHz(k), float64(s)}
-			}
+		}
+		if s, k := ridges.Match(h, weight, acc); best.heard == nil || float64(s) > best.score {
+			best = fit{h, band.Hz(k), float64(s), band == sound.Tone}
 		}
 	}
 	return best, best.heard != nil

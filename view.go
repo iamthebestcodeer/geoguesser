@@ -13,6 +13,7 @@ import (
 	"geoguesser/internal/flights"
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
+	"geoguesser/internal/solver"
 	"geoguesser/internal/sound"
 )
 
@@ -59,6 +60,25 @@ func (a *app) view() {
 				return fmt.Sprintf("%d points in %d", a.total.Get(), a.rounds.Get())
 			}).Style(strong)
 			ui.Segmented(a.level, "Easy", "Normal", "Hard").Label("Noise level")
+			ui.Dynamic(func() {
+				mics := a.mics.Get()
+				if len(mics) == 0 {
+					ui.Text("No microphone").Style(body)
+					return
+				}
+				var ids []string
+				for _, m := range mics {
+					ids = append(ids, m.ID)
+				}
+				ui.SelectNamed(a.mic, ids, func(id string) string {
+					for _, m := range mics {
+						if m.ID == id {
+							return m.Name
+						}
+					}
+					return ""
+				}).Label("Microphone").Style(s.Width(230)).Disabled(func() bool { return a.phase.Get() == recording })
+			})
 			ui.Button(func() string {
 				if a.phase.Get() == recording {
 					return "Stop recording"
@@ -95,7 +115,7 @@ func (a *app) sidebar() {
 			ui.Text("Preparing the recording").Style(heading)
 		case recording:
 			ui.Text("Listening").Style(heading)
-			ui.Text("Leave it running until two propeller aircraft have passed, up to 20 minutes. One alone sounds the same from both sides of its path. The app then looks for this spot from the sound.").Style(body)
+			ui.Text("Leave it running until two propeller aircraft have passed, up to 20 minutes. One that flies straight sounds the same from both sides of its path. Low jets can help too. The app then looks for this spot from the sound.").Style(body)
 		case guessing:
 			a.guessPanel()
 		case revealed:
@@ -157,14 +177,38 @@ func (a *app) guessPanel() {
 	}
 }
 
+// passedList tells what there was to hear where the player was, so that a miss
+// can be told from a sky without aircraft.
+func (a *app) passedList() {
+	if len(a.passed) == 0 {
+		ui.Text(fmt.Sprintf("No aircraft came within %s of you while recording.", distance(passes))).Style(body)
+		return
+	}
+	ui.Text("What passed you").Style(heading)
+	for _, p := range a.passed {
+		kind := p.kind
+		if kind == "" {
+			kind = p.sort.String()
+		} else {
+			kind += ", " + p.sort.String()
+		}
+		ui.ButtonBase().Label("Show " + p.name).Style(s.Width(s.Fill)).OnClick(func() { a.picked.Set(p.hex) }).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				ui.Text(p.name + ", " + kind).Style(strong)
+				ui.Text(fmt.Sprintf("%s away at %s: %s", distance(p.near), clock(p.when), verdict(p.score))).Style(s.FontSize(12), s.TextColor(faint))
+			})
+		})
+	}
+}
+
 func verdict(score float64) string {
 	switch {
 	case score < 6:
-		return "no better than noise"
+		return "not heard"
 	case score < 14:
-		return "something is there"
+		return "heard faintly"
 	}
-	return "a clear line"
+	return "heard clearly"
 }
 
 func (a *app) resultPanel() {
@@ -179,12 +223,13 @@ func (a *app) resultPanel() {
 	}
 	if a.failure == nil {
 		a.solverResult(true)
+	} else {
+		ui.Text("The solver could not place it.").Style(strong)
+	}
+	if !a.round.Known {
+		a.passedList()
 	}
 }
-
-// weak is the score below which an answer is not to be trusted. A real
-// recording of a jet, which cannot be found, got 12; right answers got 25 and more.
-const weak = 15
 
 func (a *app) solverResult(known bool) {
 	if known {
@@ -198,10 +243,10 @@ func (a *app) solverResult(known bool) {
 		}
 	}
 	ui.Text("It recognized " + strings.Join(names, ", ") + ".").Style(body)
-	if a.answer.Score < weak {
+	if a.answer.Score < solver.Weak {
 		ui.Text("This is a weak match, and may well be wrong.").Style(strong)
 	}
-	if len(a.answer.Others) > 0 && a.answer.Others[0].Score > 0.85*a.answer.Score {
+	if a.answer.Tied() {
 		ui.Text("Another spot fits nearly as well, shown hollow. With one straight flight, both sides of its path sound the same.").Style(body)
 	}
 }
@@ -286,7 +331,7 @@ func (a *app) drawSpectrogram(p *ui.Painter, r ui.Rect) {
 	y := func(hz float64) float32 {
 		return at.Y + at.H*float32((highShown-hz)/(highShown-lowShown))
 	}
-	for hz := 100.0; hz <= 300; hz += 100 {
+	for hz := 100.0; hz < highShown; hz += 100 {
 		write(p, fmt.Sprintf("%.0f Hz", hz), 11, r.X, y(hz)-8, faint)
 	}
 	if a.round == nil {
@@ -299,7 +344,11 @@ func (a *app) drawSpectrogram(p *ui.Painter, r ui.Rect) {
 	p.Clip(at, 0, func() {
 		if f, ok := a.fit(a.pin.Peek(), a.picked.Peek()); ok {
 			// Beside the line, not over it, so that both can be seen.
-			for k := 1.0; k <= 3; k++ {
+			most := 3.0
+			if f.tone {
+				most = 1
+			}
+			for k := 1.0; k <= most; k++ {
 				var pts [][2]float32
 				flush := func() {
 					if len(pts) > 1 {
@@ -312,7 +361,7 @@ func (a *app) drawSpectrogram(p *ui.Painter, r ui.Rect) {
 						flush()
 						continue
 					}
-					t := a.ridges.Start - a.round.Clip.Start + float64(i)*sound.FrameHop
+					t := a.hum.Start - a.round.Clip.Start + float64(i)*sound.FrameHop
 					pts = append(pts, [2]float32{x(t), y(f.pitch * v.Shift * k)})
 				}
 				flush()
@@ -548,7 +597,7 @@ func (a *app) drawSpots(p *ui.Painter, r ui.Rect, c camera) {
 	open := a.phase.Peek() == revealed
 	if open || !a.round.Known {
 		if a.solving.Peek() == 1 && a.failure == nil {
-			if len(a.answer.Others) > 0 && a.answer.Others[0].Score > 0.85*a.answer.Score {
+			if a.answer.Tied() {
 				mark(a.answer.Others[0].Spot, robot, "", false)
 			}
 			// Often under the true spot, so its name goes below that one's.

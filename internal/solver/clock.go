@@ -13,6 +13,7 @@ type Fit struct {
 	Name, Type string
 	Score      float64
 	Pitch      float64
+	Tone       bool    // a lone high note, not a hum
 	Shift      float64 // seconds the recording's clock was moved
 	Near       float64 // metres
 }
@@ -22,7 +23,7 @@ type Fit struct {
 // recording was made, or how far off its clock is. Best first.
 func Clock(clip sound.Clip, tracks []flights.Track, at geo.LatLon, terrain *geo.Terrain, air AirAt, reach float64) []Fit {
 	spec := sound.Analyze(clip)
-	fine := spec.Ridge(0)
+	r := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
 	s := &search{start: spec.Start, frames: len(spec.Frames), terrain: terrain}
 	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
 	var out []Fit
@@ -33,8 +34,12 @@ func Clock(clip sound.Clip, tracks []flights.Track, at geo.LatLon, terrain *geo.
 			f := &fl
 			for d := -reach; d <= reach; d += 0.5 {
 				s.start = spec.Start + d
-				if v, k, near := s.match(fine, f, at, &b); float64(v) > best.Score {
-					best.Score, best.Pitch, best.Shift, best.Near = float64(v), sound.PitchHz(k), d, near
+				for _, tone := range []bool{false, true} {
+					f.tone = tone
+					_, band := r.of(f)
+					if v, k, near := s.match(r, f, at, &b); float64(v) > best.Score {
+						best.Score, best.Pitch, best.Tone, best.Shift, best.Near = float64(v), band.Hz(k), tone, d, near
+					}
 				}
 			}
 		}

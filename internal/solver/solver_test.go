@@ -78,3 +78,32 @@ func TestSolveSilence(t *testing.T) {
 		t.Errorf("found %+v, %v in noise", a, err)
 	}
 }
+
+// A turning jet has no other side to be mirrored to: its lone tone alone gives
+// the spot, as in colsto's video.
+func TestSolveTurningJet(t *testing.T) {
+	jet := leg(1, 0, 0, 0, 90, 60)
+	jet.Meta.Type = "CRJ9"
+	f := geo.NewFrame(center)
+	x, y := 2500.0, -5000.0
+	for i := range jet.Points {
+		at := float64(i)*4 - 60
+		course := min(max((at-50)*3, 0), 100) * math.Pi / 180 // right, from 50 s on
+		v, u := 90*math.Sin(course), 90*math.Cos(course)
+		x, y = x+4*v, y+4*u
+		p := f.LatLon(x, y)
+		jet.Points[i].Lat, jet.Points[i].Lon, jet.Points[i].VE, jet.Points[i].VN = p.Lat, p.Lon, float32(v), float32(u)
+	}
+	clip := sound.Synthesize([]sound.Source{{Path: sound.Paths(jet.Points)[0], Pitch: 390, Gain: 0.4, Air: still(center, 0), Tone: true}},
+		func(p *sound.Path) sound.Vec {
+			x, y := p.Frame.XY(center)
+			return sound.Vec{X: x, Y: y, Z: 1.5}
+		}, 1.7e9, 120, 3, 3)
+	a, err := Solve(context.Background(), clip, []flights.Track{jet, leg(2, 20000, 9000, 200, 60, 40)}, geo.FlatTerrain(), still, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := geo.Distance(a.Spot, center); d > 150 {
+		t.Errorf("%.0f m off: %+v", d, a)
+	}
+}

@@ -21,7 +21,7 @@ func flyby() *Path {
 
 // even is air of 20 degrees at every height, 343.2 m/s, in a wind.
 func even(e, n float64) *Air {
-	return NewAir([]Layer{{0, 20, e, n}, {12000, 20, e, n}})
+	return NewAir([]Layer{{0, 20, e, n, 0}, {12000, 20, e, n, 0}})
 }
 
 func TestHearMatchesTheory(t *testing.T) {
@@ -43,11 +43,22 @@ func TestHearMatchesTheory(t *testing.T) {
 	}
 }
 
+// Against published values for sea level.
+func TestSpeedOfSound(t *testing.T) {
+	for _, c := range []struct{ celsius, humidity, want float64 }{
+		{0, 0, 331.3}, {20, 0, 343.2}, {20, 0.5, 343.8}, {20, 1, 344.5}, {-10, 1, 325.3},
+	} {
+		if got := speedOfSound(c.celsius, c.humidity, 0); math.Abs(got-c.want) > 0.15 {
+			t.Errorf("%v °C, humidity %v: %.2f, want %v", c.celsius, c.humidity, got, c.want)
+		}
+	}
+}
+
 // The shift is how fast the emission time runs against the listener's clock,
 // whatever the wind and the layers do to the way.
 func TestHearShiftIsRateOfDelay(t *testing.T) {
 	p := flyby()
-	air := NewAir([]Layer{{0, 25, 3, -4}, {300, 21, 9, 5}, {1000, 15, 14, 8}})
+	air := NewAir([]Layer{{0, 25, 3, -4, 0.9}, {300, 21, 9, 5, 0.7}, {1000, 15, 14, 8, 0.4}})
 	const dt = 0.01
 	at := Vec{X: 200, Y: 800}
 	h := make([]Heard, 6000)
@@ -108,8 +119,8 @@ func TestPathsWithRepeatedReports(t *testing.T) {
 
 func TestMatchFindsPitch(t *testing.T) {
 	p := flyby()
-	clip := Synthesize([]Source{{p, 97, 1, even(0, 0)}}, func(*Path) Vec { return Vec{Y: 900} }, 940, 120, 4, 7)
-	r := Analyze(clip).Ridge(0)
+	clip := Synthesize([]Source{{p, 97, 1, even(0, 0), false}}, func(*Path) Vec { return Vec{Y: 900} }, 940, 120, 4, 7)
+	r := Analyze(clip).Ridge(Hum, 0)
 	score := func(y float64) (float32, float64) {
 		h := make([]Heard, len(r.Frames))
 		p.Hear(Vec{Y: y}, r.Start, FrameHop, even(0, 0), h)
@@ -121,7 +132,7 @@ func TestMatchFindsPitch(t *testing.T) {
 		if s2, _ := r.Clone().Match(h, w, make([]float32, Pitches)); s2 != s {
 			t.Error("a clone scores differently")
 		}
-		return s, PitchHz(k)
+		return s, Hum.Hz(k)
 	}
 	right, pitch := score(900)
 	if right < 15 || math.Abs(pitch-97) > 1 {

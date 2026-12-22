@@ -81,7 +81,7 @@ func realBench(args []string) error {
 		if *clock {
 			fmt.Println(r.name)
 			for _, f := range solver.Clock(clip, between(all, clip.Start-700, clip.Start+900), r.spot, terrain, wx.Air, 600) {
-				fmt.Printf("  %-8s %-5s score %5.1f at %5.1f Hz, file starting %+.1f s, %.1f km away\n", f.Name, f.Type, f.Score, f.Pitch, f.Shift, f.Near/1000)
+				fmt.Printf("  %-8s %-5s score %5.1f at %5.1f Hz (lone tone: %v), file starting %+.1f s, %.1f km away\n", f.Name, f.Type, f.Score, f.Pitch, f.Tone, f.Shift, f.Near/1000)
 			}
 			continue
 		}

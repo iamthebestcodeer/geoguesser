@@ -28,6 +28,8 @@ func main() {
 		err = runApp()
 	case "collect":
 		err = collect()
+	case "last":
+		err = last(os.Args[2:])
 	case "real":
 		err = realBench(os.Args[2:])
 	case "bench":

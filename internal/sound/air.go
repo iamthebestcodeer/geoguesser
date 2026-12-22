@@ -11,6 +11,7 @@ type Layer struct {
 	Height       float64 // metres above sea level
 	Temperature  float64 // Celsius
 	WindE, WindN float64 // metres per second the air moves east and north
+	Humidity     float64 // relative, 0 to 1
 }
 
 const (
@@ -40,6 +41,7 @@ func NewAir(layers []Layer) *Air {
 		return 1
 	})
 	at := func(z float64) (c, e, n float64) {
+		var h float64
 		i := 0
 		for i < len(layers) && layers[i].Height < z {
 			i++
@@ -47,16 +49,17 @@ func NewAir(layers []Layer) *Air {
 		var t float64
 		switch {
 		case i == 0:
-			t, e, n = layers[0].Temperature, layers[0].WindE, layers[0].WindN
+			t, e, n, h = layers[0].Temperature, layers[0].WindE, layers[0].WindN, layers[0].Humidity
 		case i == len(layers):
 			l := layers[i-1]
-			t, e, n = l.Temperature-lapse*(z-l.Height), l.WindE, l.WindN
+			t, e, n, h = l.Temperature-lapse*(z-l.Height), l.WindE, l.WindN, l.Humidity
 		default:
 			a, b := layers[i-1], layers[i]
 			f := (z - a.Height) / (b.Height - a.Height)
 			t, e, n = lerp(a.Temperature, b.Temperature, f), lerp(a.WindE, b.WindE, f), lerp(a.WindN, b.WindN, f)
+			h = lerp(a.Humidity, b.Humidity, f)
 		}
-		return 331.3 * math.Sqrt(max(1+t/273.15, 0.5)), e, n
+		return speedOfSound(t, h, z), e, n
 	}
 	a := &Air{speed: []float64{0}, windE: []float64{0}, windN: []float64{0}}
 	for z := airStep / 2; z < airTop; z += airStep {
@@ -69,10 +72,21 @@ func NewAir(layers []Layer) *Air {
 	return a
 }
 
+// speedOfSound is in metres per second. Water vapour is lighter than air, so
+// damp air carries sound faster: by 1.3 at 20 °C when saturated.
+func speedOfSound(celsius, humidity, height float64) float64 {
+	pressure := 101325 * math.Pow(1-2.25577e-5*height, 5.2559)
+	saturated := 610.94 * math.Exp(17.625*celsius/(celsius+243.04)) // Magnus
+	x := min(max(humidity, 0), 1) * saturated / pressure            // share of the molecules
+	// Relative to dry air: the ratio of heat capacities, then the mass.
+	damp := (7 + x) / (5 + x) / 1.4 / (1 - 0.378*x)
+	return 331.3 * math.Sqrt(max(1+celsius/273.15, 0.5)*damp)
+}
+
 // UsualAir is still air of New York's usual temperature at that time of year,
 // for when the weather is not known.
 func UsualAir(t time.Time) *Air {
-	return NewAir([]Layer{{Temperature: 12.5 - 12*math.Cos(2*math.Pi*(float64(t.YearDay())-20)/365)}})
+	return NewAir([]Layer{{Temperature: 12.5 - 12*math.Cos(2*math.Pi*(float64(t.YearDay())-20)/365), Humidity: 0.65}})
 }
 
 // Off is the air with its temperature and wind off by that much throughout.

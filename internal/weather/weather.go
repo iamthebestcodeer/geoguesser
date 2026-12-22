@@ -1,5 +1,5 @@
-// Package weather fetches the temperature and wind aloft, which sound is
-// carried by, from Open-Meteo.
+// Package weather fetches the temperature, wind and humidity aloft, which
+// sound is carried by, from Open-Meteo.
 package weather
 
 import (
@@ -52,9 +52,9 @@ func fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
 			lons = append(lons, fmt.Sprintf("%.2f", b.West+(b.East-b.West)*float64(j)/2))
 		}
 	}
-	vars := []string{"temperature_2m", "wind_speed_10m", "wind_direction_10m"}
+	vars := []string{"temperature_2m", "wind_speed_10m", "wind_direction_10m", "relative_humidity_2m"}
 	for _, p := range pressures {
-		for _, v := range []string{"temperature", "wind_speed", "wind_direction", "geopotential_height"} {
+		for _, v := range []string{"temperature", "wind_speed", "wind_direction", "geopotential_height", "relative_humidity"} {
 			vars = append(vars, fmt.Sprintf("%s_%dhPa", v, p))
 		}
 	}
@@ -105,18 +105,21 @@ func fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
 				return math.NaN()
 			}
 			var layers []sound.Layer
-			add := func(height, temp, speed, dir float64) {
+			add := func(height, temp, speed, dir, humidity float64) {
 				sin, cos := math.Sincos(dir * math.Pi / 180) // where it blows from
 				l := sound.Layer{Height: height, Temperature: temp, WindE: -speed * sin, WindN: -speed * cos}
+				if !math.IsNaN(humidity) { // counts for little, so not worth losing the layer
+					l.Humidity = humidity / 100
+				}
 				if !math.IsNaN(l.Height + l.Temperature + l.WindE + l.WindN) {
 					layers = append(layers, l)
 				}
 			}
 			ground := r.Elevation + 10
-			add(ground, get("temperature_2m"), get("wind_speed_10m"), get("wind_direction_10m"))
+			add(ground, get("temperature_2m"), get("wind_speed_10m"), get("wind_direction_10m"), get("relative_humidity_2m"))
 			for _, p := range pressures {
 				if h := get(fmt.Sprintf("geopotential_height_%dhPa", p)); h > ground+30 {
-					add(h, get(fmt.Sprintf("temperature_%dhPa", p)), get(fmt.Sprintf("wind_speed_%dhPa", p)), get(fmt.Sprintf("wind_direction_%dhPa", p)))
+					add(h, get(fmt.Sprintf("temperature_%dhPa", p)), get(fmt.Sprintf("wind_speed_%dhPa", p)), get(fmt.Sprintf("wind_direction_%dhPa", p)), get(fmt.Sprintf("relative_humidity_%dhPa", p)))
 				}
 			}
 			s.hours = append(s.hours, layers)
@@ -159,6 +162,7 @@ func (w *Weather) Layers(at geo.LatLon, t float64) []sound.Layer {
 				sum[n].Temperature += l.Temperature * p.k
 				sum[n].WindE += l.WindE * p.k
 				sum[n].WindN += l.WindN * p.k
+				sum[n].Humidity += l.Humidity * p.k
 			}
 		}
 	}
@@ -170,6 +174,7 @@ func (w *Weather) Layers(at geo.LatLon, t float64) []sound.Layer {
 		sum[n].Temperature /= total
 		sum[n].WindE /= total
 		sum[n].WindN /= total
+		sum[n].Humidity /= total
 	}
 	return sum
 }
@@ -199,5 +204,5 @@ func level(l []sound.Layer, z float64) sound.Layer {
 	a, b := l[i-1], l[i]
 	f := (z - a.Height) / (b.Height - a.Height)
 	m := func(x, y float64) float64 { return x + (y-x)*f }
-	return sound.Layer{Height: z, Temperature: m(a.Temperature, b.Temperature), WindE: m(a.WindE, b.WindE), WindN: m(a.WindN, b.WindN)}
+	return sound.Layer{Height: z, Temperature: m(a.Temperature, b.Temperature), WindE: m(a.WindE, b.WindE), WindN: m(a.WindN, b.WindN), Humidity: m(a.Humidity, b.Humidity)}
 }

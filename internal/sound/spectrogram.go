@@ -17,12 +17,12 @@ type Clip struct {
 func (c Clip) Duration() float64 { return float64(len(c.Samples)) / float64(c.Rate) }
 
 const (
-	lowRate  = 1250 // Hz the clip is reduced to: propeller hum is all below 600
-	fftSize  = 4096
-	winSize  = 1250 // one second
+	lowRate  = 2500 // Hz the clip is reduced to
+	fftSize  = 8192
+	winSize  = 2500 // one second
 	FrameHop = 0.5  // seconds between frames
 	BinWidth = float64(lowRate) / fftSize
-	numBins  = 1835 // up to 560 Hz
+	numBins  = 3670 // up to 1120 Hz
 )
 
 // Spectrogram is how much each frequency stands out from the noise around it,
@@ -141,41 +141,57 @@ type Ridges struct {
 	Hop    float64 // seconds between frames
 	Frames [][]float32
 	every  int // steps of LogStep between bins
+	band   *Band
 }
 
-const (
-	LogStep = 0.002 // of the natural logarithm: 0.2 Hz at 100 Hz
-	lowHum  = 45.0
-	highHum = 260.0
-	fMargin = 0.42 // room for the shift of a fast aircraft, each way
-)
+// Band is a kind of sound to look for.
+type Band struct {
+	low, high float64   // Hz emitted
+	margin    float64   // room for the shift of a fast aircraft, each way, as a logarithm
+	harmonics []float32 // how much each counts
+	pitches   int       // how many fundamentals a curve is tried at
+	bins      int
+}
+
+// LogStep is the resolution of ridges, in the natural logarithm: 0.2 Hz at 100 Hz.
+const LogStep = 0.002
 
 var (
-	ridgeBins = int((math.Log(highHum/lowHum) + 2*fMargin) / LogStep)
-	// Pitches is how many fundamentals a curve is tried at.
-	Pitches   = int(math.Log(highHum/lowHum) / LogStep)
-	harmonics = [...]float32{1, 0.9, 0.7, 0.5}
+	// Hum is what propellers and rotors make: a low note and its harmonics.
+	Hum = newBand(45, 260, 0.42, 1, 0.9, 0.7, 0.5)
+	// Tone is a lone high note, such as some jets whine.
+	Tone = newBand(220, 640, 0.55, 1)
+	// Pitches is scratch space enough for either band.
+	Pitches = max(Hum.pitches, Tone.pitches)
 )
 
-// PitchHz is the emitted frequency of pitch i.
-func PitchHz(i int) float64 { return lowHum * math.Exp(float64(i)*LogStep) }
+func newBand(low, high, margin float64, harmonics ...float32) *Band {
+	return &Band{low, high, margin, harmonics,
+		int(math.Log(high/low) / LogStep), int((math.Log(high/low) + 2*margin) / LogStep)}
+}
+
+// Hz is the emitted frequency of pitch i.
+func (b *Band) Hz(i int) float64 { return b.low * math.Exp(float64(i)*LogStep) }
 
 // Ridge converts the spectrogram. blur widens every line by that many steps
 // each way, to search with positions that are only roughly right.
-func (s *Spectrogram) Ridge(blur int) *Ridges {
-	r := &Ridges{Start: s.Start, Hop: FrameHop, Frames: make([][]float32, len(s.Frames)), every: 1}
+func (s *Spectrogram) Ridge(band *Band, blur int) *Ridges {
+	r := &Ridges{Start: s.Start, Hop: FrameHop, Frames: make([][]float32, len(s.Frames)), every: 1, band: band}
 	parallel(len(s.Frames), func(i int) {
 		in := s.Frames[i]
-		row := make([]float32, ridgeBins)
+		row := make([]float32, band.bins)
 		for b := range row {
-			f := lowHum * math.Exp(float64(b)*LogStep-fMargin)
+			f := band.low * math.Exp(float64(b)*LogStep-band.margin)
 			var sum float32
-			for h, w := range harmonics {
+			for h, w := range band.harmonics {
 				x := f * float64(h+1) / BinWidth
 				if k := int(x); k+1 < len(in) {
 					g := float32(x - float64(k))
 					sum += w * (in[k]*(1-g) + in[k+1]*g)
 				}
+			}
+			if band == Tone {
+				sum -= company(in, f)
 			}
 			row[b] = sum
 		}
@@ -192,10 +208,23 @@ func (s *Spectrogram) Ridge(blur int) *Ridges {
 	return r
 }
 
+// company is how much stands out at the frequencies that would go with f if it
+// were a harmonic of a hum, which a lone tone is not.
+func company(in []float32, f float64) float32 {
+	const noise = 1 // as much is there by chance
+	most := float32(noise)
+	for _, m := range [...]float64{1. / 2, 2. / 3, 3. / 4, 4. / 3, 3. / 2, 2} {
+		if k := int(f*m/BinWidth + 0.5); k > 0 && k+1 < len(in) {
+			most = max(most, in[k-1], in[k], in[k+1])
+		}
+	}
+	return most - noise
+}
+
 // Thin keeps every second frame and bin, for a search four times as fast. The
 // ridges have to be blurred, or lines would slip between what is kept.
 func (r *Ridges) Thin() *Ridges {
-	out := &Ridges{Start: r.Start, Hop: r.Hop * 2, every: r.every * 2}
+	out := &Ridges{Start: r.Start, Hop: r.Hop * 2, every: r.every * 2, band: r.band}
 	for i := 0; i < len(r.Frames); i += 2 {
 		f := r.Frames[i]
 		row := make([]float32, len(f)/2)
@@ -230,7 +259,7 @@ func (r *Ridges) center() {
 // heard has one entry per frame; weight, how much each frame counts. acc is
 // scratch space of Pitches entries.
 func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pitch int) {
-	acc = acc[:Pitches/r.every]
+	acc = acc[:r.band.pitches/r.every]
 	clear(acc)
 	step := LogStep * float64(r.every)
 	var norm float32
@@ -238,7 +267,7 @@ func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pit
 		if w == 0 {
 			continue
 		}
-		off := int((math.Log(heard[i].Shift)+fMargin)/step + 0.5)
+		off := int((math.Log(heard[i].Shift)+r.band.margin)/step + 0.5)
 		if off < 0 || off+len(acc) > len(r.Frames[i]) {
 			continue
 		}
@@ -259,19 +288,30 @@ func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pit
 	return score / float32(math.Sqrt(float64(norm))), pitch * r.every
 }
 
-// Erase removes a hum that was matched, with the harmonics and subharmonics
-// that folding leaves of it, so another flight cannot claim it. It is for ridges
-// that are not thinned.
-func (r *Ridges) Erase(heard []Heard, weight []float32, pitch int) {
+// Erase removes a sound that was matched in a band, with the harmonics and
+// subharmonics that folding leaves of it, so another flight cannot claim it. It
+// is for ridges that are not thinned.
+func (r *Ridges) Erase(heard []Heard, weight []float32, hz float64, in *Band) {
+	var multiples []float64
+	switch {
+	case in == Tone && r.band == Tone:
+		multiples = []float64{1}
+	case in == Tone:
+		multiples = []float64{1, 0.5, 1. / 3, 0.25}
+	case r.band == Tone:
+		multiples = []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	default:
+		multiples = []float64{1, 2, 3, 4, 0.5, 1.5, 1. / 3, 2. / 3, 4. / 3, 0.25, 0.75}
+	}
 	const wide = 10
 	for i, w := range weight {
 		if w == 0 {
 			continue
 		}
-		c := math.Log(heard[i].Shift) + fMargin + float64(pitch)*LogStep
-		for _, m := range [...]float64{1, 2, 3, 4, 0.5, 1.5, 1. / 3, 2. / 3, 4. / 3, 0.25, 0.75} {
+		c := math.Log(heard[i].Shift*hz/r.band.low) + r.band.margin
+		for _, m := range multiples {
 			b := int((c+math.Log(m))/LogStep + 0.5)
-			for k := max(0, b-wide); k <= min(ridgeBins-1, b+wide); k++ {
+			for k := max(0, b-wide); k <= min(r.band.bins-1, b+wide); k++ {
 				r.Frames[i][k] = min(0, r.Frames[i][k])
 			}
 		}
@@ -280,7 +320,7 @@ func (r *Ridges) Erase(heard []Heard, weight []float32, pitch int) {
 
 // Clone copies the ridges, to erase from.
 func (r *Ridges) Clone() *Ridges {
-	c := &Ridges{r.Start, r.Hop, make([][]float32, len(r.Frames)), r.every}
+	c := &Ridges{r.Start, r.Hop, make([][]float32, len(r.Frames)), r.every, r.band}
 	for i, f := range r.Frames {
 		c.Frames[i] = slices.Clone(f)
 	}
