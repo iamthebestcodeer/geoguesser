@@ -1,0 +1,155 @@
+package sound
+
+import (
+	"math"
+	"testing"
+
+	"geoguesser/internal/flights"
+	"geoguesser/internal/geo"
+)
+
+// flyby is a level flight east over the origin at 60 m/s, 500 m up.
+func flyby() *Path {
+	f := geo.NewFrame(geo.LatLon{Lat: 40.5, Lon: -74})
+	var pts []flights.Point
+	for i := -60; i <= 60; i++ {
+		at := f.LatLon(float64(i)*180, 0)
+		pts = append(pts, flights.Point{T: float64(1000 + i*3), Lat: at.Lat, Lon: at.Lon, Alt: 500, VE: 60})
+	}
+	return Paths(pts)[0]
+}
+
+// even is air of 20 degrees at every height, 343.2 m/s, in a wind.
+func even(e, n float64) *Air {
+	return NewAir([]Layer{{0, 20, e, n}, {12000, 20, e, n}})
+}
+
+func TestHearMatchesTheory(t *testing.T) {
+	const v, h = 60.0, 500.0
+	c := 331.3 * math.Sqrt(1+20/273.15)
+	p := flyby()
+	got := make([]Heard, 100)
+	p.Hear(Vec{}, 950, 1, even(0, 0), got)
+	for i, got := range got {
+		// The emission time solves t = e + sqrt(h² + (v(e-1000))²)/c.
+		at := 950 + float64(i) - 1000
+		k := 1 - v*v/c/c
+		e := (at - math.Sqrt(at*at-k*(at*at-h*h/c/c))) / k
+		r := math.Hypot(h, v*e)
+		want := 1 / (1 + v*v*e/r/c)
+		if math.Abs(got.Shift-want) > 1e-4 || math.Abs(got.Distance-r) > 2 {
+			t.Fatalf("at %v: %+v, want shift %v from %v m", at, got, want, r)
+		}
+	}
+}
+
+// The shift is how fast the emission time runs against the listener's clock,
+// whatever the wind and the layers do to the way.
+func TestHearShiftIsRateOfDelay(t *testing.T) {
+	p := flyby()
+	air := NewAir([]Layer{{0, 25, 3, -4}, {300, 21, 9, 5}, {1000, 15, 14, 8}})
+	const dt = 0.01
+	at := Vec{X: 200, Y: 800}
+	h := make([]Heard, 6000)
+	p.Hear(at, 970, dt, air, h)
+	c, wind := air.between(0, 500)
+	emitted := func(i int) float64 {
+		t := 970 + float64(i)*dt
+		lo, hi := t-30, t
+		for range 60 {
+			e := (lo + hi) / 2
+			q, _ := p.At(e)
+			d := t - e
+			to := at.sub(q).sub(Vec{wind.X * d, wind.Y * d, 0})
+			if to.norm() > c*d {
+				hi = e
+			} else {
+				lo = e
+			}
+		}
+		return lo
+	}
+	for i := 100; i < len(h)-100; i += 400 {
+		want := (emitted(i+50) - emitted(i-50)) / (100 * dt)
+		if math.Abs(h[i].Shift-want) > 2e-4 {
+			t.Errorf("at %v: shift %v, want %v", i, h[i].Shift, want)
+		}
+	}
+}
+
+func TestPathsSplitAtGaps(t *testing.T) {
+	var pts []flights.Point
+	for i := range 20 {
+		at := float64(i * 3)
+		if i >= 10 {
+			at += 100
+		}
+		pts = append(pts, flights.Point{T: at, Lat: 40.5, Lon: -74})
+	}
+	if n := len(Paths(pts)); n != 2 {
+		t.Errorf("%d paths, want 2", n)
+	}
+}
+
+func TestPathsWithRepeatedReports(t *testing.T) {
+	var pts []flights.Point
+	for i := range 20 {
+		p := flights.Point{T: float64(i * 3), Lat: 40.5 + float64(i)*0.001, Lon: -74, VN: 37}
+		pts = append(pts, p, p)
+	}
+	h := make([]Heard, 60)
+	Paths(pts)[0].Hear(Vec{X: 500}, 0, 1, even(0, 0), h)
+	for _, v := range h {
+		if math.IsNaN(v.Shift) || math.IsNaN(v.Distance) {
+			t.Fatalf("%+v", v)
+		}
+	}
+}
+
+func TestMatchFindsPitch(t *testing.T) {
+	p := flyby()
+	clip := Synthesize([]Source{{p, 97, 1, even(0, 0)}}, func(*Path) Vec { return Vec{Y: 900} }, 940, 120, 4, 7)
+	r := Analyze(clip).Ridge(0)
+	score := func(y float64) (float32, float64) {
+		h := make([]Heard, len(r.Frames))
+		p.Hear(Vec{Y: y}, r.Start, FrameHop, even(0, 0), h)
+		w := make([]float32, len(h))
+		for i := range w {
+			w[i] = 1
+		}
+		s, k := r.Match(h, w, make([]float32, Pitches))
+		if s2, _ := r.Clone().Match(h, w, make([]float32, Pitches)); s2 != s {
+			t.Error("a clone scores differently")
+		}
+		return s, PitchHz(k)
+	}
+	right, pitch := score(900)
+	if right < 15 || math.Abs(pitch-97) > 1 {
+		t.Errorf("score %v at %v Hz, want a clear match at 97", right, pitch)
+	}
+	if wrong, _ := score(3500); wrong > right*0.8 {
+		t.Errorf("a spot 2.6 km off scores %v against %v", wrong, right)
+	}
+}
+
+// A later moment, reached step by step, has to agree with starting there.
+func TestHearStepsKeepUp(t *testing.T) {
+	var pts []flights.Point
+	for i := range 60 {
+		a := float64(i) / 12 // a fast, tight turn
+		pts = append(pts, flights.Point{T: 1000 + float64(i)*3, Lat: 40.5 + 0.02*math.Sin(a), Lon: -74 + 0.02*math.Cos(a), Alt: 600,
+			VE: float32(-0.02 * math.Sin(a) * 84600 / 36), VN: float32(0.02 * math.Cos(a) * 111200 / 36)})
+	}
+	p := Paths(pts)[0]
+	at := Vec{X: 900, Y: -400}
+	air := even(6, -3)
+	steps := make([]Heard, 280)
+	p.Hear(at, 1010, 0.5, air, steps)
+	for i, h := range steps {
+		var one [1]Heard
+		p.Hear(at, 1010+float64(i)*0.5, 0.5, air, one[:])
+		if math.Abs(h.Shift-one[0].Shift) > 2e-4 || math.Abs(h.Distance-one[0].Distance) > 2 {
+			t.Fatalf("at %d: %+v, want %+v", i, h, one[0])
+		}
+	}
+}

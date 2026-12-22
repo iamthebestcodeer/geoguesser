@@ -1,0 +1,308 @@
+package sound
+
+import (
+	"math"
+	"slices"
+	"sync"
+)
+
+// Clip is a mono recording that started at a known time.
+type Clip struct {
+	Start   float64 // unix seconds
+	Rate    int
+	Samples []float32
+}
+
+// Duration is the clip's length in seconds.
+func (c Clip) Duration() float64 { return float64(len(c.Samples)) / float64(c.Rate) }
+
+const (
+	lowRate  = 1250 // Hz the clip is reduced to: propeller hum is all below 600
+	fftSize  = 4096
+	winSize  = 1250 // one second
+	FrameHop = 0.5  // seconds between frames
+	BinWidth = float64(lowRate) / fftSize
+	numBins  = 1835 // up to 560 Hz
+)
+
+// Spectrogram is how much each frequency stands out from the noise around it,
+// in standard deviations.
+type Spectrogram struct {
+	Start  float64 // unix seconds of the first frame's middle
+	Frames [][]float32
+}
+
+// Time is when frame i was heard.
+func (s *Spectrogram) Time(i int) float64 { return s.Start + float64(i)*FrameHop }
+
+// Analyze measures a clip.
+func Analyze(c Clip) *Spectrogram {
+	x := reduce(c.Samples, c.Rate)
+	hop := int(FrameHop * lowRate)
+	n := (len(x)-winSize)/hop + 1
+	s := &Spectrogram{Start: c.Start + float64(winSize)/2/lowRate}
+	if n < 1 {
+		return s
+	}
+	s.Frames = make([][]float32, n)
+	tw := twiddles(fftSize)
+	parallel(n, func(i int) {
+		buf := make([]complex128, fftSize)
+		for k := range winSize {
+			w := 0.5 - 0.5*math.Cos(2*math.Pi*float64(k)/(winSize-1))
+			buf[k] = complex(x[i*hop+k]*w, 0)
+		}
+		fft(buf, tw)
+		row := make([]float32, numBins)
+		for b := range row {
+			re, im := real(buf[b]), imag(buf[b])
+			row[b] = float32(math.Log(re*re + im*im + 1e-20))
+		}
+		s.Frames[i] = row
+	})
+	s.whiten()
+	return s
+}
+
+// whiten removes the shape of the background: per frame, the level of the
+// frequencies around each one, and per frequency, what stays put for half a
+// minute, as mains hum and idling engines do but nothing flying past does.
+func (s *Spectrogram) whiten() {
+	const half, stride = 50, 8 // about 15 Hz to each side
+	parallel(len(s.Frames), func(i int) {
+		row := s.Frames[i]
+		base := make([]float32, numBins/stride+2)
+		var w []float32
+		for k := range base {
+			c := min(k*stride, numBins-1)
+			w = append(w[:0], row[max(0, c-half):min(numBins, c+half+1)]...)
+			slices.Sort(w)
+			base[k] = w[len(w)/2]
+		}
+		out := make([]float32, numBins)
+		for b := range out {
+			k, f := b/stride, float32(b%stride)/stride
+			out[b] = row[b] - (base[k]*(1-f) + base[k+1]*f)
+		}
+		s.Frames[i] = out
+	})
+	parallel(numBins, func(b int) {
+		const reach = int(15 / FrameHop)
+		n := len(s.Frames)
+		col := make([]float32, n)
+		for i, f := range s.Frames {
+			col[i] = f[b]
+		}
+		var w []float32
+		steady := float32(0)
+		for i, f := range s.Frames {
+			if i%4 == 0 { // it changes slowly
+				w = append(w[:0], col[max(0, min(i-reach, n-2*reach)):min(n, max(i+reach, 2*reach))]...)
+				slices.Sort(w)
+				steady = max(0, w[len(w)*2/5])
+			}
+			// The log of noise power spreads by about 1.28.
+			f[b] = min(5, max(-1.5, (col[i]-steady)/1.28))
+		}
+	})
+}
+
+// reduce lowers the sample rate to lowRate, filtering out what is above.
+func reduce(in []float32, rate int) []float64 {
+	ratio := float64(rate) / lowRate
+	n := int(float64(len(in)) / ratio)
+	out := make([]float64, n)
+	const lobes = 12
+	half := int(lobes * ratio)
+	const cutoff = 0.9
+	parallel(n, func(i int) {
+		c := float64(i) * ratio
+		k0 := int(c)
+		var sum, norm float64
+		for k := max(0, k0-half); k <= min(len(in)-1, k0+half); k++ {
+			d := (float64(k) - c) / ratio
+			w := 0.5 + 0.5*math.Cos(math.Pi*d/(lobes+1))
+			if z := math.Pi * d * cutoff; z != 0 {
+				w *= math.Sin(z) / z
+			}
+			sum += w * float64(in[k])
+			norm += w
+		}
+		out[i] = sum / norm
+	})
+	return out
+}
+
+// Ridges is the spectrogram on a logarithmic frequency axis with harmonics
+// folded onto their fundamental, so a hum of any pitch keeps one shape and
+// only moves up or down.
+type Ridges struct {
+	Start  float64
+	Hop    float64 // seconds between frames
+	Frames [][]float32
+	every  int // steps of LogStep between bins
+}
+
+const (
+	LogStep = 0.002 // of the natural logarithm: 0.2 Hz at 100 Hz
+	lowHum  = 45.0
+	highHum = 260.0
+	fMargin = 0.42 // room for the shift of a fast aircraft, each way
+)
+
+var (
+	ridgeBins = int((math.Log(highHum/lowHum) + 2*fMargin) / LogStep)
+	// Pitches is how many fundamentals a curve is tried at.
+	Pitches   = int(math.Log(highHum/lowHum) / LogStep)
+	harmonics = [...]float32{1, 0.9, 0.7, 0.5}
+)
+
+// PitchHz is the emitted frequency of pitch i.
+func PitchHz(i int) float64 { return lowHum * math.Exp(float64(i)*LogStep) }
+
+// Ridge converts the spectrogram. blur widens every line by that many steps
+// each way, to search with positions that are only roughly right.
+func (s *Spectrogram) Ridge(blur int) *Ridges {
+	r := &Ridges{Start: s.Start, Hop: FrameHop, Frames: make([][]float32, len(s.Frames)), every: 1}
+	parallel(len(s.Frames), func(i int) {
+		in := s.Frames[i]
+		row := make([]float32, ridgeBins)
+		for b := range row {
+			f := lowHum * math.Exp(float64(b)*LogStep-fMargin)
+			var sum float32
+			for h, w := range harmonics {
+				x := f * float64(h+1) / BinWidth
+				if k := int(x); k+1 < len(in) {
+					g := float32(x - float64(k))
+					sum += w * (in[k]*(1-g) + in[k+1]*g)
+				}
+			}
+			row[b] = sum
+		}
+		if blur > 0 {
+			wide := make([]float32, len(row))
+			for b := range wide {
+				wide[b] = slices.Max(row[max(0, b-blur):min(len(row), b+blur+1)])
+			}
+			row = wide
+		}
+		r.Frames[i] = row
+	})
+	r.center()
+	return r
+}
+
+// Thin keeps every second frame and bin, for a search four times as fast. The
+// ridges have to be blurred, or lines would slip between what is kept.
+func (r *Ridges) Thin() *Ridges {
+	out := &Ridges{Start: r.Start, Hop: r.Hop * 2, every: r.every * 2}
+	for i := 0; i < len(r.Frames); i += 2 {
+		f := r.Frames[i]
+		row := make([]float32, len(f)/2)
+		for b := range row {
+			row[b] = f[b*2]
+		}
+		out.Frames = append(out.Frames, row)
+	}
+	return out
+}
+
+// center gives the noise a mean of zero and a deviation of one.
+func (r *Ridges) center() {
+	var n, sum, sq float64
+	for _, f := range r.Frames {
+		for _, v := range f {
+			n++
+			sum += float64(v)
+			sq += float64(v) * float64(v)
+		}
+	}
+	mean := sum / max(n, 1)
+	dev := math.Sqrt(max(sq/max(n, 1)-mean*mean, 1e-9))
+	for _, f := range r.Frames {
+		for i, v := range f {
+			f[i] = float32((float64(v) - mean) / dev)
+		}
+	}
+}
+
+// Match finds the pitch at which a modelled curve covers the brightest line.
+// heard has one entry per frame; weight, how much each frame counts. acc is
+// scratch space of Pitches entries.
+func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pitch int) {
+	acc = acc[:Pitches/r.every]
+	clear(acc)
+	step := LogStep * float64(r.every)
+	var norm float32
+	for i, w := range weight {
+		if w == 0 {
+			continue
+		}
+		off := int((math.Log(heard[i].Shift)+fMargin)/step + 0.5)
+		if off < 0 || off+len(acc) > len(r.Frames[i]) {
+			continue
+		}
+		norm += w * w
+		row := r.Frames[i][off : off+len(acc)]
+		for k, v := range row {
+			acc[k] += w * v
+		}
+	}
+	if norm == 0 {
+		return 0, 0
+	}
+	for k, v := range acc {
+		if v > score {
+			score, pitch = v, k
+		}
+	}
+	return score / float32(math.Sqrt(float64(norm))), pitch * r.every
+}
+
+// Erase removes a hum that was matched, with the harmonics and subharmonics
+// that folding leaves of it, so another flight cannot claim it. It is for ridges
+// that are not thinned.
+func (r *Ridges) Erase(heard []Heard, weight []float32, pitch int) {
+	const wide = 10
+	for i, w := range weight {
+		if w == 0 {
+			continue
+		}
+		c := math.Log(heard[i].Shift) + fMargin + float64(pitch)*LogStep
+		for _, m := range [...]float64{1, 2, 3, 4, 0.5, 1.5, 1. / 3, 2. / 3, 4. / 3, 0.25, 0.75} {
+			b := int((c+math.Log(m))/LogStep + 0.5)
+			for k := max(0, b-wide); k <= min(ridgeBins-1, b+wide); k++ {
+				r.Frames[i][k] = min(0, r.Frames[i][k])
+			}
+		}
+	}
+}
+
+// Clone copies the ridges, to erase from.
+func (r *Ridges) Clone() *Ridges {
+	c := &Ridges{r.Start, r.Hop, make([][]float32, len(r.Frames)), r.every}
+	for i, f := range r.Frames {
+		c.Frames[i] = slices.Clone(f)
+	}
+	return c
+}
+
+func parallel(n int, fn func(int)) { Parallel(n, func(_, i int) { fn(i) }) }
+
+// Parallel calls fn for 0 to n-1 on every core, with the number of the worker.
+func Parallel(n int, fn func(worker, i int)) {
+	var wg sync.WaitGroup
+	next := make(chan int, 64)
+	for w := range workers {
+		wg.Go(func() {
+			for i := range next {
+				fn(w, i)
+			}
+		})
+	}
+	for i := range n {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+}

@@ -1,0 +1,568 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"geoguesser/internal/flights"
+	"geoguesser/internal/game"
+	"geoguesser/internal/geo"
+	"geoguesser/internal/sound"
+)
+
+var (
+	ink    = s.RGBA(17, 22, 31, 255)
+	panel  = s.RGBA(25, 32, 44, 255)
+	line   = s.RGBA(52, 63, 81, 255)
+	paper  = s.RGBA(233, 236, 240, 255)
+	faint  = s.RGBA(152, 164, 181, 255)
+	hum    = s.RGBA(255, 193, 92, 255)  // propellers, and the curve they make
+	you    = s.RGBA(255, 112, 96, 255)  // the player's pin
+	truth  = s.RGBA(116, 214, 150, 255) // where it really was
+	robot  = s.RGBA(122, 184, 255, 255) // the solver
+	shadow = s.RGBA(8, 11, 16, 190)
+
+	root    = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(ink))
+	bar     = s.Of(s.Width(s.Fill), s.Padding(10, 14), s.Gap(12), s.Align(s.Center))
+	side    = s.Of(s.Width(300), s.NoShrink(true), s.Height(s.Fill), s.Padding(16), s.Gap(14), s.Background(panel))
+	heading = s.Of(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(paper))
+	body    = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(faint))
+	strong  = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(paper))
+)
+
+func theme() *ui.Theme {
+	t := ui.DarkTheme()
+	t.Background, t.Surface, t.Border = ink, s.RGBA(38, 48, 64, 255), line
+	t.Text, t.TextMuted = paper, faint
+	t.Accent, t.AccentHover, t.AccentPressed = hum, s.RGBA(255, 207, 128, 255), s.RGBA(232, 170, 70, 255)
+	t.AccentText = ink
+	return t
+}
+
+func (a *app) view() {
+	t := theme()
+	ui.Current().SetThemes(t, t)
+	ui.Column().Style(root).Children(func() {
+		ui.Row().Style(bar).Children(func() {
+			ui.Text("Geoguesser").Style(s.FontSize(17), s.FontWeight(s.Bold))
+			ui.Text(a.feed.Get).Label("Feed").Style(body, s.Grow(1), s.SingleLine(true))
+			ui.Text(func() string {
+				if a.rounds.Get() == 0 {
+					return ""
+				}
+				return fmt.Sprintf("%d points in %d", a.total.Get(), a.rounds.Get())
+			}).Style(strong)
+			ui.Segmented(a.level, "Easy", "Normal", "Hard").Label("Noise level")
+			ui.Button(func() string {
+				if a.phase.Get() == recording {
+					return "Stop recording"
+				}
+				return "Record here"
+			}).Disabled(func() bool { return !a.ready.Get() || a.phase.Get() == preparing }).OnClick(func() {
+				if a.phase.Peek() == recording {
+					a.stopRecording()
+				} else {
+					a.record()
+				}
+			})
+			ui.PrimaryButton("New round").Disabled(func() bool {
+				p := a.phase.Get()
+				return !a.ready.Get() || p == preparing || p == recording
+			}).OnClick(a.newRound)
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			a.mapView()
+			ui.Column().Style(side).Children(a.sidebar)
+		})
+		a.spectrogramView()
+	})
+}
+
+func (a *app) sidebar() {
+	ui.Dynamic(func() {
+		a.redraw.Get()
+		switch a.phase.Get() {
+		case idle:
+			ui.Text("Where was this heard?").Style(heading)
+			ui.Text("Each round is a recording from a hidden spot around New York and New Jersey, made of flights from the last six hours. A propeller's hum falls in pitch as it passes. Work out which aircraft you hear, and from where.").Style(body)
+		case preparing:
+			ui.Text("Preparing the recording").Style(heading)
+		case recording:
+			ui.Text("Listening").Style(heading)
+			ui.Text("Leave it running until two propeller aircraft have passed, up to 20 minutes. One alone sounds the same from both sides of its path. The app then looks for this spot from the sound.").Style(body)
+		case guessing:
+			a.guessPanel()
+		case revealed:
+			a.resultPanel()
+		}
+	})
+	ui.Text(a.message.Get).Label("Message").Style(strong)
+	ui.Box().Style(s.Grow(1))
+	ui.Text(a.air.Get).Style(body)
+	ui.Show(func() bool { p := a.phase.Get(); return p == guessing || p == revealed }, func() {
+		ui.Text(func() string {
+			switch v := a.solving.Get(); {
+			case v < 1:
+				return fmt.Sprintf("Solver: %d%%", int(v*100))
+			case a.failure != nil:
+				return "Solver: " + a.failure.Error()
+			}
+			return fmt.Sprintf("Solver: done in %.1f s", a.answer.Took.Seconds())
+		}).Label("Solver").Style(s.FontSize(13), s.TextColor(robot))
+		ui.ProgressBar(a.solving).Style(s.Width(s.Fill))
+	})
+}
+
+func (a *app) guessPanel() {
+	at := time.Unix(int64(a.round.Clip.Start), 0)
+	ui.Text("Recorded at " + at.Format("15:04:05")).Style(heading)
+	if a.round.Known {
+		ui.Text("1. Find a falling line in the recording below, and drag there.\n2. Choose a propeller aircraft (amber) that was passing something at that moment.\n3. Click the map to place your pin. The curve that aircraft makes there is drawn over the recording: move the pin until they agree.").Style(body)
+	} else {
+		ui.Text("The solver is looking for you. Mark where you really are to see how close it came.").Style(body)
+	}
+	ui.Dynamic(func() {
+		if p, ok := a.plane(a.picked.Get()); ok {
+			kind := p.track.Meta.Type
+			if kind == "" {
+				kind = "type not reported"
+			}
+			ui.Text(p.track.Name()+", "+kind+", "+p.kind.String()).Style(strong, s.TextColor(hum))
+			if f, ok := a.fit(a.pin.Get(), p.track.Hex); ok {
+				near, when := math.Inf(1), 0
+				for i, h := range f.heard {
+					if h.OK && h.Distance < near {
+						near, when = h.Distance, i
+					}
+				}
+				ui.Text(fmt.Sprintf("From your pin: nearest at %s, %s away. Match %.1f, %s.",
+					clock(float64(when)*sound.FrameHop), distance(near), f.score, verdict(f.score))).Label("Match").Style(body)
+			}
+		}
+	})
+	text := "Guess here"
+	if !a.round.Known {
+		text = "I am here"
+	}
+	ui.PrimaryButton(text).Style(s.Width(s.Fill)).
+		Disabled(func() bool { return a.pin.Get() == geo.LatLon{} }).OnClick(a.guess)
+	if !a.round.Known && a.solving.Get() == 1 && a.failure == nil {
+		a.solverResult(false)
+	}
+}
+
+func verdict(score float64) string {
+	switch {
+	case score < 6:
+		return "no better than noise"
+	case score < 14:
+		return "something is there"
+	}
+	return "a clear line"
+}
+
+func (a *app) resultPanel() {
+	if a.round.Known {
+		d := geo.Distance(a.pin.Peek(), a.round.Spot)
+		ui.Text(distance(d)+" off").Style(s.FontSize(26), s.FontWeight(s.Bold), s.TextColor(you))
+		ui.Text(fmt.Sprintf("%d of 5000 points", game.Points(d))).Style(strong)
+	}
+	if a.solving.Get() < 1 {
+		ui.Text("You were faster than the solver.").Style(body)
+		return
+	}
+	if a.failure == nil {
+		a.solverResult(true)
+	}
+}
+
+// weak is the score below which an answer is not to be trusted. A real
+// recording of a jet, which cannot be found, got 12; right answers got 25 and more.
+const weak = 15
+
+func (a *app) solverResult(known bool) {
+	if known {
+		ui.Text("Solver: "+distance(geo.Distance(a.answer.Spot, a.round.Spot))+" off").
+			Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(robot))
+	}
+	var names []string // a flight lost for a while is matched in parts
+	for _, m := range a.answer.Matches {
+		if !slices.Contains(names, m.Name) {
+			names = append(names, m.Name)
+		}
+	}
+	ui.Text("It recognized " + strings.Join(names, ", ") + ".").Style(body)
+	if a.answer.Score < weak {
+		ui.Text("This is a weak match, and may well be wrong.").Style(strong)
+	}
+	if len(a.answer.Others) > 0 && a.answer.Others[0].Score > 0.85*a.answer.Score {
+		ui.Text("Another spot fits nearly as well, shown hollow. With one straight flight, both sides of its path sound the same.").Style(body)
+	}
+}
+
+func (a *app) plane(hex uint32) (plane, bool) {
+	for _, p := range a.planes {
+		if p.track.Hex == hex && hex != 0 {
+			return p, true
+		}
+	}
+	return plane{}, false
+}
+
+func clock(sec float64) string { return fmt.Sprintf("%d:%02d", int(sec)/60, int(sec)%60) }
+
+func distance(m float64) string {
+	if m < 1000 {
+		return fmt.Sprintf("%.0f m", m)
+	}
+	return fmt.Sprintf("%.1f km", m/1000)
+}
+
+func write(p *ui.Painter, text string, size, x, y float32, c s.Color) float32 {
+	l := p.ShapeText(text, s.FontSize(size), 0)
+	p.Text(l, x, y, c)
+	return l.Width
+}
+
+// repaints paints a drawing again when anything it may show changes: painting
+// itself does not follow signals.
+func (a *app) repaints(el *ui.Element) {
+	ui.Effect(func() {
+		a.redraw.Get()
+		a.phase.Get()
+		a.camera.Get()
+		a.pin.Get()
+		a.picked.Get()
+		a.cursor.Get()
+		el.Repaint()
+	})
+}
+
+const gutter = 46 // of the spectrogram, for its frequencies
+
+func (a *app) spectrogramView() {
+	var box ui.Element
+	drag := func(x float32) {
+		if a.round != nil {
+			w := box.Bounds().W - gutter
+			a.scrub(float64((x-gutter)/w) * a.round.Clip.Duration())
+		}
+	}
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Background(panel), s.Padding(10, 14, 12, 14), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Button(func() string {
+				if a.playing.Get() {
+					return "Pause"
+				}
+				return "Play"
+			}).Disabled(func() bool { a.redraw.Get(); return a.round == nil }).OnClick(a.togglePlay)
+			ui.Text(func() string {
+				a.redraw.Get()
+				if a.round == nil {
+					return ""
+				}
+				return clock(a.cursor.Get()) + " of " + clock(a.round.Clip.Duration())
+			}).Style(strong)
+		})
+		ui.Box().Ref(&box).Label("Recording").Style(s.Width(s.Fill), s.Height(210), s.Cursor(s.CursorPointer)).
+			OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove {
+					drag(ev.X)
+				}
+			}).Draw(a.drawSpectrogram)
+		a.repaints(&box)
+	})
+}
+
+func (a *app) drawSpectrogram(p *ui.Painter, r ui.Rect) {
+	at := ui.Rect{X: r.X + gutter, Y: r.Y, W: r.W - gutter, H: r.H}
+	p.Fill(at, s.RGBA(12, 16, 24, 255), 0)
+	y := func(hz float64) float32 {
+		return at.Y + at.H*float32((highShown-hz)/(highShown-lowShown))
+	}
+	for hz := 100.0; hz <= 300; hz += 100 {
+		write(p, fmt.Sprintf("%.0f Hz", hz), 11, r.X, y(hz)-8, faint)
+	}
+	if a.round == nil {
+		return
+	}
+	w, h := a.picture.Size()
+	p.ImageRegion(a.picture, ui.Rect{W: float32(w), H: float32(h)}, at)
+	dur := a.round.Clip.Duration()
+	x := func(t float64) float32 { return at.X + at.W*float32(t/dur) }
+	p.Clip(at, 0, func() {
+		if f, ok := a.fit(a.pin.Peek(), a.picked.Peek()); ok {
+			// Beside the line, not over it, so that both can be seen.
+			for k := 1.0; k <= 3; k++ {
+				var pts [][2]float32
+				flush := func() {
+					if len(pts) > 1 {
+						p.StrokePolyline(pts, 1.5, you)
+					}
+					pts = nil
+				}
+				for i, v := range f.heard {
+					if !v.OK {
+						flush()
+						continue
+					}
+					t := a.ridges.Start - a.round.Clip.Start + float64(i)*sound.FrameHop
+					pts = append(pts, [2]float32{x(t), y(f.pitch * v.Shift * k)})
+				}
+				flush()
+			}
+		}
+		c := x(a.cursor.Peek())
+		p.Line(c, at.Y, c, at.Y+at.H, 1, paper)
+	})
+}
+
+// camera is what the map shows: its middle and its zoom, as web maps count it.
+type camera struct {
+	at   geo.LatLon
+	zoom float64
+}
+
+var home = camera{geo.LatLon{Lat: 40.55, Lon: -73.95}, 8.3}
+
+// frame shows both spots.
+func frame(a, b geo.LatLon) camera {
+	d := max(geo.Distance(a, b), 300)
+	return camera{geo.LatLon{Lat: (a.Lat + b.Lat) / 2, Lon: (a.Lon + b.Lon) / 2}, min(15, max(8, 23.4-math.Log2(d)))}
+}
+
+func (c camera) scale() float64 { return 256 * math.Exp2(c.zoom) }
+
+func (c camera) toScreen(p geo.LatLon, r ui.Rect) (x, y float32) {
+	cx, cy := geo.Mercator(c.at)
+	px, py := geo.Mercator(p)
+	return r.X + r.W/2 + float32((px-cx)*c.scale()), r.Y + r.H/2 + float32((py-cy)*c.scale())
+}
+
+// fromScreen takes a point relative to the map's corner.
+func (c camera) fromScreen(x, y float32, r ui.Rect) geo.LatLon {
+	cx, cy := geo.Mercator(c.at)
+	return geo.Unmercator(cx+float64(x-r.W/2)/c.scale(), cy+float64(y-r.H/2)/c.scale())
+}
+
+func (c camera) zoomed(by float64, x, y float32, r ui.Rect) camera {
+	under := c.fromScreen(x, y, r)
+	c.zoom = min(17, max(7, c.zoom+by))
+	// Keep what is under the pointer there.
+	ux, uy := geo.Mercator(under)
+	c.at = geo.Unmercator(ux-float64(x-r.W/2)/c.scale(), uy-float64(y-r.H/2)/c.scale())
+	return c
+}
+
+func (a *app) mapView() {
+	var box ui.Element
+	var fromX, fromY float32
+	var from camera
+	var down, dragged bool
+	ui.Box().Ref(&box).Label("Map").Style(s.Grow(1), s.Basis(0), s.Height(s.Fill)).
+		OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				fromX, fromY, from, down, dragged = ev.X, ev.Y, a.camera.Peek(), ev.Button == 0, false
+			case ui.PointerMove:
+				if !down {
+					return
+				}
+				dx, dy := ev.X-fromX, ev.Y-fromY
+				if dragged = dragged || dx*dx+dy*dy > 16; dragged {
+					cx, cy := geo.Mercator(from.at)
+					a.camera.Set(camera{geo.Unmercator(cx-float64(dx)/from.scale(), cy-float64(dy)/from.scale()), from.zoom})
+				}
+			case ui.PointerRelease:
+				if down && !dragged {
+					a.clickMap(ev.X, ev.Y, box.Bounds())
+				}
+				down = false
+			case ui.PointerCancel:
+				down = false
+			}
+		}).
+		OnScroll(func(ev ui.ScrollEvent) bool {
+			_, dy := ev.Distance()
+			a.camera.Set(a.camera.Peek().zoomed(-float64(dy)/160, ev.X, ev.Y, box.Bounds()))
+			return true
+		}).
+		Draw(a.drawMap)
+	a.repaints(&box)
+}
+
+// clickMap chooses the aircraft under the pointer, or else places the pin.
+func (a *app) clickMap(x, y float32, r ui.Rect) {
+	if a.phase.Peek() != guessing {
+		return
+	}
+	r.X, r.Y = 0, 0
+	c := a.camera.Peek()
+	best, hex := float32(14), uint32(0)
+	for _, p := range a.planes {
+		if at, _, ok := p.at(a.now()); ok && p.kind != flights.Jet {
+			px, py := c.toScreen(at, r)
+			if d := float32(math.Hypot(float64(px-x), float64(py-y))); d < best {
+				best, hex = d, p.track.Hex
+			}
+		}
+	}
+	if hex != 0 {
+		a.picked.Set(hex)
+		return
+	}
+	a.pin.Set(c.fromScreen(x, y, r))
+}
+
+// now is the moment of the recording the cursor is at.
+func (a *app) now() float64 { return a.round.Clip.Start + a.cursor.Peek() }
+
+// at is where the aircraft was, and its velocity.
+func (p plane) at(t float64) (geo.LatLon, sound.Vec, bool) {
+	for _, path := range p.paths {
+		if t >= path.Start && t <= path.End() {
+			pos, vel := path.At(t)
+			return path.Frame.LatLon(pos.X, pos.Y), vel, true
+		}
+	}
+	return geo.LatLon{}, sound.Vec{}, false
+}
+
+func (a *app) drawMap(p *ui.Painter, r ui.Rect) {
+	c := a.camera.Peek()
+	p.Clip(r, 0, func() {
+		p.Fill(r, s.RGBA(30, 36, 46, 255), 0)
+		a.drawTiles(p, r, c)
+		if a.round != nil {
+			a.drawPlanes(p, r, c)
+			a.drawSpots(p, r, c)
+		}
+		const credit = "Map © OpenStreetMap contributors. Flights: adsb.fi. Weather: Open-Meteo"
+		l := p.ShapeText(credit, s.FontSize(11), 0)
+		p.Fill(ui.Rect{X: r.X + r.W - l.Width - 12, Y: r.Y + r.H - 20, W: l.Width + 12, H: 20}, shadow, 0)
+		p.Text(l, r.X+r.W-l.Width-6, r.Y+r.H-17, paper)
+	})
+}
+
+func (a *app) drawTiles(p *ui.Painter, r ui.Rect, c camera) {
+	if a.tiles == nil {
+		return
+	}
+	z := min(17, int(math.Round(c.zoom)))
+	n := 1 << z
+	size := c.scale() / float64(n)
+	cx, cy := geo.Mercator(c.at)
+	left, top := cx*float64(n)-float64(r.W)/2/size, cy*float64(n)-float64(r.H)/2/size
+	for y := int(math.Floor(top)); float64(y) < top+float64(r.H)/size; y++ {
+		for x := int(math.Floor(left)); float64(x) < left+float64(r.W)/size; x++ {
+			if x < 0 || y < 0 || x >= n || y >= n {
+				continue
+			}
+			dst := ui.Rect{X: r.X + float32((float64(x)-left)*size), Y: r.Y + float32((float64(y)-top)*size), W: float32(size) + 0.5, H: float32(size) + 0.5}
+			// Until a tile is here, the part of a wider one that covers it.
+			for up := 0; up <= 4; up++ {
+				b := a.tiles.get(tileKey{z - up, x >> up, y >> up}, up == 0)
+				if b == nil {
+					continue
+				}
+				part := float32(256) / float32(int(1)<<up)
+				mask := 1<<up - 1
+				p.ImageRegion(b, ui.Rect{X: float32(x&mask) * part, Y: float32(y&mask) * part, W: part, H: part}, dst)
+				break
+			}
+		}
+	}
+}
+
+func (a *app) drawPlanes(p *ui.Painter, r ui.Rect, c camera) {
+	now, picked := a.now(), a.picked.Peek()
+	for _, pl := range a.planes {
+		at, vel, ok := pl.at(now)
+		if !ok {
+			continue
+		}
+		col, size, trail := hum, float32(6), 40.0
+		if pl.kind == flights.Jet {
+			col, size, trail = faint, 4, 15
+		}
+		from, to := now-trail, now
+		if pl.track.Hex == picked {
+			from, to = a.round.Clip.Start, a.round.Clip.Start+a.round.Clip.Duration()
+		}
+		var pts [][2]float32
+		for t := from; t <= to; t += 2 {
+			if q, _, ok := pl.at(t); ok {
+				x, y := c.toScreen(q, r)
+				pts = append(pts, [2]float32{x, y})
+			}
+		}
+		if len(pts) > 1 {
+			p.StrokePolyline(pts, 1.5, col)
+		}
+		x, y := c.toScreen(at, r)
+		if !(ui.Rect{X: r.X - 20, Y: r.Y - 20, W: r.W + 40, H: r.H + 40}).Contains(ui.Point{X: x, Y: y}) {
+			continue
+		}
+		// An arrowhead along its course.
+		n := float32(max(1, math.Hypot(vel.X, vel.Y)))
+		dx, dy := float32(vel.X)/n*size, -float32(vel.Y)/n*size
+		arrow := new(ui.Path).MoveTo(x+dx*1.5, y+dy*1.5).LineTo(x-dx-dy, y-dy+dx).LineTo(x-dx*0.4, y-dy*0.4).LineTo(x-dx+dy, y-dy-dx).Close()
+		p.FillPath(arrow, col)
+		if pl.track.Hex == picked {
+			p.StrokePath(new(ui.Path).Circle(x, y, 13), 1.5, hum)
+			label(p, pl.track.Name(), x+17, y-8, hum)
+		} else if pl.kind != flights.Jet && c.zoom >= 9.5 {
+			label(p, pl.track.Name(), x+10, y-8, paper)
+		}
+	}
+}
+
+func label(p *ui.Painter, text string, x, y float32, c s.Color) {
+	l := p.ShapeText(text, s.FontSize(11), 0)
+	p.Fill(ui.Rect{X: x - 3, Y: y - 1, W: l.Width + 6, H: l.Height + 2}, shadow, 3)
+	p.Text(l, x, y, c)
+}
+
+func (a *app) drawSpots(p *ui.Painter, r ui.Rect, c camera) {
+	mark := func(at geo.LatLon, col s.Color, name string, solid bool) (x, y float32) {
+		x, y = c.toScreen(at, r)
+		dot := new(ui.Path).Circle(x, y, 6)
+		p.FillPath(new(ui.Path).Circle(x, y, 9), shadow)
+		if solid {
+			p.FillPath(dot, col)
+		} else {
+			p.StrokePath(dot, 2, col)
+		}
+		if name != "" {
+			label(p, name, x+13, y-8, col)
+		}
+		return x, y
+	}
+	pin := a.pin.Peek()
+	open := a.phase.Peek() == revealed
+	if open || !a.round.Known {
+		if a.solving.Peek() == 1 && a.failure == nil {
+			if len(a.answer.Others) > 0 && a.answer.Others[0].Score > 0.85*a.answer.Score {
+				mark(a.answer.Others[0].Spot, robot, "", false)
+			}
+			// Often under the true spot, so its name goes below that one's.
+			x, y := mark(a.answer.Spot, robot, "", true)
+			label(p, "Solver", x+13, y+9, robot)
+		}
+	}
+	if open && a.round.Known {
+		x0, y0 := c.toScreen(pin, r)
+		x1, y1 := c.toScreen(a.round.Spot, r)
+		p.StrokePolyline([][2]float32{{x0, y0}, {x1, y1}}, 1.5, truth)
+		mark(a.round.Spot, truth, "Recorded here", true)
+	}
+	if pin != (geo.LatLon{}) {
+		mark(pin, you, "Your pin", true)
+	}
+}
