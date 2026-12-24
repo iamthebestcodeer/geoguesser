@@ -148,7 +148,7 @@ func report(name string, a solver.Answer, spot geo.LatLon, err error) {
 	}
 	fmt.Println()
 	for _, g := range a.Others {
-		fmt.Printf("    other: %.0f m off, clock %+.2f s, score %.1f\n", geo.Distance(g.Spot, spot), g.Clock, g.Score)
+		fmt.Printf("    other: %.0f m off, clock %+.2f s, score %.1f, interpolated %t\n", geo.Distance(g.Spot, spot), g.Clock, g.Score, g.Interpolated)
 	}
 }
 

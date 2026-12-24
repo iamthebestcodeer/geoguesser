@@ -111,7 +111,7 @@ func phoneBench(args []string) error {
 		fmt.Println()
 		for i := 0; *all && i < len(a.Others); i++ {
 			g := a.Others[i]
-			fmt.Printf("            %6.0f m off, score %.1f: %s [%06x] %.0f Hz from %.1f km, clock %+.2fs\n", geo.Distance(g.Spot, spot), g.Score, g.Matches[0].Name, g.Matches[0].Hex, g.Matches[0].Pitch, g.Matches[0].Near/1000, g.Clock)
+			fmt.Printf("            %6.0f m off, score %.1f: %s [%06x] %.0f Hz from %.1f km, clock %+.2fs, interpolated %t\n", geo.Distance(g.Spot, spot), g.Score, g.Matches[0].Name, g.Matches[0].Hex, g.Matches[0].Pitch, g.Matches[0].Near/1000, g.Clock, g.Interpolated)
 		}
 	}
 	return nil

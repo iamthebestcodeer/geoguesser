@@ -27,6 +27,12 @@ import (
 var ErrNotArchived = errors.New("the flights of that day are not in the public archive; a day is added early on the next")
 
 const (
+	// ReportGap separates observed stretches of a flight, in seconds.
+	ReportGap = 25.0
+	// MaxBridge limits how far apart two reports may be to test a
+	// straight-line hypothesis for an otherwise missing flight.
+	MaxBridge = 180.0
+
 	// margin is how far outside the region flights are kept, in degrees.
 	margin = 0.3
 	// daysKept is how many days stay on disk.
@@ -36,6 +42,8 @@ const (
 // Archive returns the flights over the region from a to b, unix seconds, from
 // adsb.lol's public archive. A day not on disk yet is some gigabytes to go
 // through, of which only what flew here is kept. Only the date is sent.
+// The result can include one isolated report outside each end of the
+// interval to bracket a gap. These reports are separate from observed paths.
 func Archive(ctx context.Context, dir string, a, b float64, progress func(float64)) ([]Track, error) {
 	r := geo.Region
 	return archive(ctx, dir, keep{box: geo.Box{South: r.South - margin, West: r.West - margin, North: r.North + margin, East: r.East + margin}}, a, b, progress)
@@ -95,15 +103,36 @@ func archive(ctx context.Context, dir string, k keep, a, b float64, progress fun
 		}
 		all = append(all, tracks...)
 	}
-	return within(all, a, b), nil
+	return cutTracks(all, a, b, !k.world), nil
 }
 
 // within cuts tracks to a time, and joins those of one aircraft.
 func within(all []Track, a, b float64) []Track {
+	return cutTracks(all, a, b, false)
+}
+
+// Keep isolated endpoints of gaps for regional archives only. No
+// additional days are fetched. A lone report cannot form a normal path.
+func cutTracks(all []Track, a, b float64, bracket bool) []Track {
 	merged := map[uint32]*Track{}
 	for _, t := range all {
 		from, _ := slices.BinarySearchFunc(t.Points, a, func(p Point, t float64) int { return compare(p.T, t) })
 		to, _ := slices.BinarySearchFunc(t.Points, b, func(p Point, t float64) int { return compare(p.T, t) })
+		if bracket {
+			separated := func(i int) bool {
+				if i <= 0 || i >= len(t.Points) {
+					return false
+				}
+				gap := t.Points[i].T - t.Points[i-1].T
+				return gap > ReportGap && gap <= MaxBridge
+			}
+			if separated(from) {
+				from--
+			}
+			if separated(to) {
+				to++
+			}
+		}
 		if to <= from {
 			continue
 		}

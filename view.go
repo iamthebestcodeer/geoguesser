@@ -414,6 +414,9 @@ func (a *app) solverResult(known bool) {
 		}
 		for i, g := range append([]solver.Guess{a.answer.Guess}, rivals...) {
 			about := strings.Join(aircraft(g), ", ") + " at " + written(g.Spot)
+			if g.Interpolated {
+				about += " (estimated flight path across a gap in tracking)"
+			}
 			if g.Clock != a.answer.Clock {
 				about += fmt.Sprintf(" (start %+.1f s from stated time)", g.Clock)
 			}

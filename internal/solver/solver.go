@@ -51,8 +51,9 @@ type Match struct {
 
 // Guess is one possible spot.
 type Guess struct {
-	Spot  geo.LatLon
-	Score float64
+	Interpolated bool // aircraft positions inferred across a gap covering the recording
+	Spot         geo.LatLon
+	Score        float64
 	// Clear is how far its matches stand above what the recording gives for
 	// nothing, taken together, without the bonus for a detection.
 	Clear   float64
@@ -259,6 +260,9 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 			tracks = rec.exact
 		}
 		out = rec.clockAlternatives(out, tracks, terrain, air)
+		if sharpen == nil {
+			out = rec.gapAlternatives(ctx, out, tracks, terrain, air)
+		}
 		out.Took = time.Since(began)
 	}
 	return out, err

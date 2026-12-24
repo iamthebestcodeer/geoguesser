@@ -50,3 +50,18 @@ func TestParseTrace(t *testing.T) {
 		t.Error("an empty trace was kept")
 	}
 }
+
+func TestIsolatedGapEndpoints(t *testing.T) {
+	tracks := []Track{
+		{Hex: 1, Points: []Point{{T: 0}, {T: 2}, {T: 130}, {T: 135}}},
+		{Hex: 2, Points: []Point{{T: 0}, {T: 400}}},
+		{Hex: 3, Points: []Point{{T: 19}, {T: 20}, {T: 28}, {T: 31}}},
+	}
+	got := cutTracks(tracks, 20, 30, true)
+	if len(got) != 2 || got[0].Hex != 1 || !reflect.DeepEqual(got[0].Points, tracks[0].Points[1:3]) || !reflect.DeepEqual(got[1].Points, tracks[2].Points[1:3]) {
+		t.Fatalf("unexpected endpoints %v", got)
+	}
+	if strict := within(tracks, 20, 30); len(strict) != 1 || strict[0].Hex != 3 {
+		t.Fatalf("unexpected strict selection %v", strict)
+	}
+}

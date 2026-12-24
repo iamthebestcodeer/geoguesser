@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	pathStep = 0.5  // seconds between a path's samples
-	maxGap   = 25.0 // seconds without a report before a flight counts as lost
+	pathStep = 0.5               // seconds between a path's samples
+	maxGap   = flights.ReportGap // seconds without a report before a flight counts as lost
 )
 
 // Vec is a position in metres or a velocity in metres per second: east, north, up.
@@ -179,4 +179,12 @@ func (p *Path) Hear(at Vec, t0, step float64, air *Air, out []Heard) {
 		c := speed + n.dot(wind)/distance
 		out[i] = Heard{c / (c - n.dot(v)/distance), max(r, 1), e >= p.Start && e <= end}
 	}
+}
+
+// StraightPath joins two reports with a constant velocity estimated
+// from their displacement. Only for testing a possible missing pass.
+func StraightPath(a, b flights.Point, e, n, u float64) *Path {
+	a.VE, a.VN, a.VU = float32(e), float32(n), float32(u)
+	b.VE, b.VN, b.VU = a.VE, a.VN, a.VU
+	return newPath([]flights.Point{a, b}, pathStep)
 }
