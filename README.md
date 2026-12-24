@@ -252,6 +252,36 @@ the other 22 recordings with rough tracks first, both versions identified
 Dopplergeist lists more alternatives on some recordings and gave no
 place on one. The two programs use different rules for confidence.
 
+#### Clock uncertainty and speed
+
+For strong single-flight matches with more than one and at most ten
+seconds of slack, f3ef810 also tests two places along the track. It moves
+the clock by two thirds of the allowed error each way and checks the audio
+against nearby flights again. The stated time keeps first place. Existing
+close rivals keep their slots, so some weaker guesses can drop out of the
+five. These alternatives represent possible clock errors on the same pass.
+They are correlated and should not be counted as independent detections.
+
+With historical weather, full tracks and stated times three seconds early,
+the extra guesses raised the number with a listed place within 100 m from
+1 to 4 of 17. Three seconds late, it rose from 0 to 2. The corresponding counts
+within 1 km stayed at 14 and 15. At the published times, the first-place,
+aircraft and top-five counts above stayed the same for both searches and
+for the other 22 rough-first cases.
+
+The full-track phone command took 30.21 s at 4d636cd and 11.50 s at
+73ecc36 (2.6× faster). This timed all 18 May 17 clips including R60, with
+the same cached traffic and historical weather responses, four workers,
+Go 1.27.5 and a Core Ultra 7 256V on Linux. Builds and downloads were
+excluded. A separate CPU-profiled pair took 30.25 and 11.44 s. These are
+local measurements. Other hardware, especially CPUs without AVX, may
+see different gains. We have no same-machine timing for Dopplergeist.
+
+The solver shares one analysis across search passes, reuses resampling
+filters and skips previously visited grid cells in groups of 64. On amd64
+with AVX it accumulates eight pitches at once. Other CPUs use the scalar
+implementation. Neither the grid spacing nor the pitch resolution changed.
+
 #### Seasonal air
 
 To check what happens when weather data is unavailable, we repeated the
