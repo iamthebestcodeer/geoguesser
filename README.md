@@ -303,6 +303,37 @@ unseen recordings.
 
 #### Desktop speed
 
+For an individual recording, I ran each of the 18 May 17 clips separately
+through `phones -quick -slack 10 -all -only CASE`, alternating which
+version went first. Each invocation started a new process, decoded the
+audio and searched the cached public traffic. The weather responses
+were replayed, with external requests disabled. This uses the desktop's
+tightest time setting and includes process startup but excludes the GUI.
+
+| Rough-first, ±10 s | Total for 18 launches | Median per recording |
+|---|---:|---:|
+| v0.1.0 (same code as 4d636cd) | 52.51 s | 2.77 s |
+| 563c401 | 7.16 s | 0.37 s |
+
+The **7.34×** speedup applies to cached traffic. With an empty traffic
+cache and the same replayed weather, R01 at ±10 s took 10.27 s on
+v0.1.0 and 7.22 s on 563c401. Immediate repeats took 2.48 s and
+0.37 s respectively. One network run per version gives no reliable
+speed ratio for first downloads.
+
+The latest changes skip already scored coordinates during a climb,
+reuse flight scores until a detection changes the spectrum, and
+search short noise windows eight levels at a time on AVX machines.
+Against dfe9195, all printed guesses agreed after removing elapsed times
+on the 18 clips at both clock settings and all four shifts above, on the
+other 22 clips at ±5 s, and with full tracks on May 17 at ±5 s.
+
+Accuracy changed between releases. On the 17 comparable clips at ±10 s,
+first hits within 100, 500 and 1,000 m went from 5, 14 and 14 to 8, 13
+and 13. Hits anywhere in the list went from 6, 15 and 15 to 10, 16 and
+16. On R35 the 190 m location ranked second behind one 1,151 m away
+for the same aircraft. At ±5 s all six counts improved.
+
 With the public archive cached, the 18-clip rough-first command went
 from 9.53 s at 0749a12 to **6.81 s** at c3c2a67 (1.40×, 29% less elapsed
 time). Three alternating runs took 9.54, 9.30 and 9.53 s before and

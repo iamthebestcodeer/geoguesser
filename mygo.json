@@ -1,7 +1,7 @@
 {
   "name": "Geoguesser",
   "identifier": "io.github.iamthebestcodeer.geoguesser",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "out": "build",
   "icon": "assets/icon.png",
   "macos": {
