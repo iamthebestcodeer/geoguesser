@@ -39,11 +39,11 @@ func (s *Spectrogram) Time(i int) float64 { return s.Start + float64(i)*FrameHop
 func Analyze(c Clip) *Spectrogram {
 	x := reduce(c.Samples, c.Rate)
 	hop := int(FrameHop * lowRate)
-	n := (len(x)-winSize)/hop + 1
 	s := &Spectrogram{Start: c.Start + float64(winSize)/2/lowRate}
-	if n < 1 {
+	if len(x) < winSize {
 		return s
 	}
+	n := (len(x)-winSize)/hop + 1
 	s.Frames = make([][]float32, n)
 	tw := twiddles(fftSize)
 	parallel(n, func(i int) {
@@ -119,20 +119,48 @@ func reduce(in []float32, rate int) []float64 {
 	const lobes = 12
 	half := int(lobes * ratio)
 	const cutoff = 0.9
-	parallel(n, func(i int) {
-		c := float64(i) * ratio
-		k0 := int(c)
-		var sum, norm float64
-		for k := max(0, k0-half); k <= min(len(in)-1, k0+half); k++ {
-			d := (float64(k) - c) / ratio
-			w := 0.5 + 0.5*math.Cos(math.Pi*d/(lobes+1))
-			if z := math.Pi * d * cutoff; z != 0 {
-				w *= math.Sin(z) / z
+	// A sample rate normally repeats a handful of fractional offsets.
+	// Keep their exact floating point values, including rounding at large i.
+	// Each worker handles a contiguous run with its own bounded filter bank.
+	count := min(n, Workers())
+	parallel(count, func(worker int) {
+		filters := make(map[float64][]float64)
+		var bank [256][]float64
+		for i := worker * n / count; i < (worker+1)*n/count; i++ {
+			c := float64(i) * ratio
+			k0 := int(c)
+			phase := c - float64(k0)
+			weights := filters[phase]
+			if weights == nil {
+				if len(filters) == len(bank) {
+					clear(filters)
+				}
+				weights = bank[len(filters)]
+				if weights == nil {
+					weights = make([]float64, 2*half+1)
+					bank[len(filters)] = weights
+				}
+				for j := range weights {
+					d := (float64(j-half) - phase) / ratio
+					w := 0.5 + 0.5*math.Cos(math.Pi*d/(lobes+1))
+					if z := math.Pi * d * cutoff; z != 0 {
+						w *= math.Sin(z) / z
+					}
+					weights[j] = w
+				}
+				filters[phase] = weights
 			}
-			sum += w * float64(in[k])
-			norm += w
+			lo, hi := max(0, k0-half), min(len(in), k0+half+1)
+			samples := in[lo:hi]
+			weights = weights[lo-(k0-half):][:len(samples)]
+			var sum, norm float64
+			for j, v := range samples {
+				w := weights[j]
+				sum += w * float64(v)
+				norm += w
+			}
+			out[i] = sum / norm
 		}
-		out[i] = sum / norm
 	})
 	return out
 }
