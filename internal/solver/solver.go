@@ -53,7 +53,7 @@ type Guess struct {
 	Spot  geo.LatLon
 	Score float64
 	// Clear is how far its matches stand above what the recording gives for
-	// nothing, taken together. Many faint matches add to Score but not to this.
+	// nothing, taken together, without the bonus for a detection.
 	Clear   float64
 	Matches []Match
 	// Clock is how much later than stated the recording was made, in seconds.
@@ -88,8 +88,8 @@ type Answer struct {
 // Doubtful reports whether the answer is no better than chance would give: set
 // against flights of the wrong hours, a room with a fan came to a Clear of 6, or
 // to 16 with other spots close behind, before steady sounds were evened out, and
-// to nothing since. The faintest answers placed right come to 7 to 10. Score does
-// not tell them apart: six faint matches added up to 23.
+// to nothing since. The faintest answers placed right come to 7 to 10. Score also
+// includes a bonus for detections and penalties for missing nearby flights.
 func (a Answer) Doubtful() bool { return a.Clear < 8 || a.Clear < Weak && a.Tied() }
 
 // ByStatedTime reports whether the spot holds only if the time stated does: one
@@ -566,6 +566,18 @@ type found struct {
 	near  float64
 }
 
+// matchScore gives the first flight its usual score. A further flight just
+// clearing detection should not suddenly add half the threshold to a spot.
+// Let that bonus grow with the evidence above the threshold until the
+// flight scores as much as it would on its own.
+func matchScore(score, threshold float32, first bool) float32 {
+	v := score - threshold/2
+	if first {
+		return v
+	}
+	return min(v, 2*(score-threshold))
+}
+
 // judge scores a spot against every flight in earshot. The clearest is taken
 // out of the picture before the next is looked for, so that two flights cannot
 // both be recognized in one line.
@@ -591,7 +603,7 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 		if k < 0 || top.score < s.detect(top.f) {
 			break
 		}
-		total += float64(top.score - s.detect(top.f)/2)
+		total += float64(matchScore(top.score, s.detect(top.f), len(out) == 0))
 		out = append(out, top)
 		left = slices.DeleteFunc(left, func(f *flight) bool { return f == top.f || twins(f, top.f) })
 		if !own {

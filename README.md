@@ -183,9 +183,46 @@ The solver was improved while working with these three, so expect worse of other
 
 [Forty recordings](https://zenodo.org/records/24075029) of about a minute, made on
 phones by Praveen Pathak (CC BY 4.0), each of one propeller aircraft or small jet
-near Livermore, California. [Dopplergeist](https://github.com/1337isnot1337/DOPPLERGEIST)
-publishes its results on those of one day, with the same box of 35 by 33 km and
-flights from the same archive.
+near Livermore, California.
+
+#### Same recordings and start times
+
+[Dopplergeist’s published benchmark](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/LIVERMORE.md)
+uses 17 recordings from 17 May 2026. It leaves out N7PG_R60. Both searches get
+the published start time ±5 seconds, the box 37.55–37.85° N, 122.00–121.60° W
+and the day’s ADSB.lol traffic. Each program selects aircraft from the archive
+itself. These counts use only the first place, even when the program is unsure.
+An unanswered case counts as a miss.
+
+| First place | 100 m | 500 m | 1 km | Of |
+|---|---|---|---|---|
+| Geoguesser bd74af1, full tracks | 6 | 11 | 11 | 17 |
+| Geoguesser after, full tracks | 7 | 12 | 12 | 17 |
+| Dopplergeist e61260e, published | 3 | 9 | 12 | 17 |
+| Geoguesser before and after, rough tracks first | 4 | 11 | 12 | 17 |
+| Five other days before and after, rough tracks first | 5 | 12 | 13 | 22 |
+
+On N788BM_R03, a jet barely above the detection threshold helped the wrong
+propeller aircraft win. A second match now earns its bonus gradually as it
+rises above the threshold. The first place moved from 20,186 m off to 27 m.
+For three more misses (R18, R35 and R38), the closest of the five places
+shown was 191, 200 and 173 m away respectively. R36 and R57 have none
+within 1 km. Similar flights and the two sides of a straight path can be hard to tell apart.
+
+This is a gain of one recording. The other days helped check the scoring
+change during development, so they are not an independent test.
+To repeat the comparison, use the dataset folder described below and omit
+N7PG_R60 when counting the May 17 results. Use a separate data folder for
+the rough search because a cached full day takes precedence over `-quick`.
+
+```sh
+GEOGUESSER_DATA="$PWD/phones-full" go run . phones -data "$DIR" -slack 5 -all
+for day in 09 12 13 14 16 17; do
+  GEOGUESSER_DATA="$PWD/phones-quick" go run . phones -data "$DIR" -slack 5 -quick -day "2026-05-$day"
+done
+```
+
+#### Earlier runs with other timing settings
 
 | Within | 100 m | 500 m | 1 km | Of |
 |---|---|---|---|---|
@@ -193,18 +230,14 @@ flights from the same archive.
 | 17 May, start time open by 2 minutes | 6 | 11 | 11 | 18 |
 | 17 May, start time stated 3 s late, full tracks | 0 | 10 | 12 | 18 |
 | 17 May, start time stated 3 s early, full tracks | 0 | 9 | 10 | 18 |
-| 17 May, Dopplergeist, start time to 5 s | 3 | 9 | 12 | |
 | The five other days, start time as published | 6 | 12 | 13 | 22 |
 | The same, any place that the app shows | | | 19 | 22 |
 
-One aircraft alone is often matched as well by another one elsewhere: when the best
-answer is wrong, the right one is mostly just behind it. The solver was not made
-with these recordings, and those of the other days were first tried when it was done.
-
 ### Ruling aircraft out first
 
-The answers above, but for the two in Texas of only the day, were found with rough positions
-first and full tracks of some 30 aircraft after. Against full tracks of everything,
+The earlier runs used rough positions first and full tracks of some 30 aircraft
+after, except where marked full tracks and for the two Texas runs with only
+the day known. Against full tracks of everything,
 that changes little: the harbor went from 37 to 13 m, the Texas ones from 68 to 72
 and from 123 to 101, and as many phones were placed. The rough positions are off by
 half a second and 10 m of height for the most part. What gets lost are the faintest:

@@ -23,7 +23,7 @@ import (
 // Livermore, California, by Praveen Pathak (CC BY 4.0,
 // zenodo.org/records/24075029), on the day that most are from. As in the
 // benchmark that Dopplergeist publishes, the search is over a box of 35 by 33 km
-// with the day's flights from the archive. Nothing was fitted to these.
+// with the day's flights from the archive.
 func phoneBench(args []string) error {
 	fs := flag.NewFlagSet("phones", flag.ExitOnError)
 	data := fs.String("data", "", "folder with final_results_40_cases.csv, and the recordings in wav")

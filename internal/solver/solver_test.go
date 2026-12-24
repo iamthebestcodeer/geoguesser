@@ -190,3 +190,41 @@ func TestBusiest(t *testing.T) {
 		t.Errorf("begins at %.0f s, %v, %v", from, ok, err)
 	}
 }
+
+// A second flight crossing the detection threshold must not give the spot
+// a sudden lead over a slightly stronger single-flight match.
+func TestMarginalSecondFlight(t *testing.T) {
+	tracks := []flights.Track{leg(1, 800, 0, 0, 55, 40), leg(2, 0, -2000, 70, 65, 85)}
+	clip := heardAt(tracks, center)
+	spec := sound.Analyze(clip)
+	r := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	s := search{start: spec.Start, frames: len(spec.Frames), terrain: geo.FlatTerrain(), detectHum: leastDetect}
+	for _, track := range tracks {
+		s.fly(track, sound.Paths(track.Points)[0], clip, still)
+	}
+	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	_, both := s.judge(r, center, &b)
+	if len(both) != 2 || both[0].score <= both[1].score {
+		t.Fatalf("expected two distinct matches, got %+v", both)
+	}
+	// Put the weaker match just above the noise floor.
+	s.detectHum = both[1].score - 0.125
+	got, matches := s.judge(r, center, &b)
+	primary := float64(both[0].score - s.detectHum/2)
+	if len(matches) != 2 || got <= primary || got >= primary+1 {
+		t.Fatalf("second match added %v to %v, matches %+v", got-primary, primary, matches)
+	}
+}
+
+func TestMatchScore(t *testing.T) {
+	for _, c := range []struct{ raw, first, additional float32 }{
+		{6, 3, 0},
+		{7, 4, 2},
+		{9, 6, 6},
+		{20, 17, 17},
+	} {
+		if first, more := matchScore(c.raw, 6, true), matchScore(c.raw, 6, false); first != c.first || more != c.additional {
+			t.Errorf("score %v gave %v first and %v additional, want %v and %v", c.raw, first, more, c.first, c.additional)
+		}
+	}
+}
