@@ -15,7 +15,6 @@ import (
 	"geoguesser/internal/flights"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
-	"geoguesser/internal/sound"
 	"geoguesser/internal/weather"
 )
 
@@ -82,7 +81,7 @@ func phoneBench(args []string) error {
 		if err != nil {
 			return err
 		}
-		a, err := solvePhone(ctx, clip, *slack, tracks, terrain, wx)
+		a, err := solver.Solve(ctx, clip, *slack, tracks, terrain, wx.Air, nil)
 		if err != nil {
 			fmt.Printf("%-11s %v\n", name, err)
 			continue
@@ -104,11 +103,4 @@ func phoneBench(args []string) error {
 		}
 	}
 	return nil
-}
-
-func solvePhone(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, wx *weather.Weather) (solver.Answer, error) {
-	if slack > solver.Sure {
-		return solver.SolveWide(ctx, clip, slack, tracks, geo.Region, terrain, wx.Air, wx.Air, nil)
-	}
-	return solver.Solve(ctx, clip, slack, tracks, terrain, wx.Air, nil)
 }

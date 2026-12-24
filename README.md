@@ -83,10 +83,12 @@ Delete the folder to be rid of it. Within six hours,
   tried with this app's own microphone recording outdoors.
 - How many jets make a note that can be followed is not known: one has been found
   in a real recording.
-- An answer no better than chance is not shown.
-- With the time left open, one aircraft is not enough unless it turned, and two
-  may fit in several places. When the runner-up fits more than 85% as well, the
-  answer may be chance, and the app says that no place stands out.
+- An answer no better than chance is marked as only a guess.
+- With the time left open, one aircraft does not tell the time and place both. Around
+  New York, up to half an hour of doubt, the time stated is then taken as right, and
+  the app says how far each 10 seconds would move the place. Two aircraft may fit in
+  several places. When the runner-up fits more than 85% as well, the answer may be
+  chance, and the app says that no place stands out.
 - Where a single aircraft is heard, a clock that is a second off moves the answer by
   as far as the aircraft flew in it, so the computer's clock should be right.
 - One straight flight sounds the same from both sides of its path, so the answer
@@ -108,7 +110,7 @@ quarter of the jets whine in these rounds, which is a guess.
 With the flights of 8 September 2026 from noon UTC (`-day 2026-09-08`), and a later
 version, it did less well: of 24 rounds, 18 were placed within 100 m. Of the other
 six, four came with runners-up that fit as well, one was marked as weak, and one
-was not shown.
+as only a guess.
 
 With `-slack 10`, the time is stated wrong by up to 10 seconds: of 12 rounds, 7 were
 placed within 100 m. With `-slack 120`, it is wrong by up to two minutes: of 12

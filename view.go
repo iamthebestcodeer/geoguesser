@@ -265,8 +265,12 @@ func (a *app) guessPanel() {
 	}
 	ui.PrimaryButton(text).Style(s.Width(s.Fill)).
 		Disabled(func() bool { return a.pin.Get() == geo.LatLon{} }).OnClick(a.guess)
-	if !a.round.Known && a.solving.Get() == 1 && a.failure == nil {
-		a.solverResult(false)
+	if !a.round.Known && a.solving.Get() == 1 {
+		if a.failure == nil {
+			a.solverResult(false)
+		} else {
+			a.advice()
+		}
 	}
 }
 
@@ -367,8 +371,24 @@ func (a *app) solverResult(known bool) {
 		}
 		ui.Text("It began at " + time.Unix(int64(math.Round(a.round.Clip.Start)), 0).Format("15:04:05") + ", " + off + ".").Label("Clock").Style(strong)
 	}
-	if a.answer.Clear < solver.Weak {
+	switch {
+	case a.answer.Doubtful():
+		ui.Text("This is only a guess: chance alone fits about as well.").Style(strong, s.TextColor(you))
+		a.advice()
+	case a.answer.Clear < solver.Weak:
 		ui.Text("This is a weak match, and may well be wrong.").Style(strong)
+	}
+	if a.answer.ByStatedTime() {
+		text := "Only one aircraft was made out, so the place is only as good as the time you gave."
+		if p, ok := a.plane(a.answer.Matches[0].Hex); ok {
+			mid := a.round.Clip.Start + a.round.Clip.Duration()/2
+			from, _, ok := p.at(mid - 5)
+			to, _, ok2 := p.at(mid + 5)
+			if ok && ok2 {
+				text += " Every 10 seconds that is off move it by " + distance(geo.Distance(from, to)) + "."
+			}
+		}
+		ui.Text(text).Label("Only one aircraft").Style(strong)
 	}
 	if rivals := a.answer.Rivals(); len(rivals) > 0 {
 		ui.Text(fmt.Sprintf("It could be any of these %d places", len(rivals)+1)).Style(heading)
@@ -399,6 +419,21 @@ func (a *app) solverResult(known bool) {
 			})
 		}
 	}
+}
+
+// advice tells what may help where little or nothing was found.
+func (a *app) advice() {
+	if a.file == "" {
+		ui.Text("A longer recording, or a quieter place, gives more to go by.").Style(body)
+		return
+	}
+	text := "Check the date and time first: they matter most. "
+	if a.round.World {
+		text += "Worldwide, at least two aircraft have to be heard. If you know it is around New York, look there only."
+	} else {
+		text += "If it was not around New York and New Jersey, look anywhere in the world. Wind, waves and voices can drown a hum, and some aircraft do not report where they are."
+	}
+	ui.Text(text).Label("Advice").Style(body)
 }
 
 // aircraft names those that a place rests on. One lost for a while is matched in

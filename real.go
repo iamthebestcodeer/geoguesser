@@ -103,7 +103,7 @@ func realBench(args []string) error {
 			continue
 		}
 		solve := func() (solver.Answer, error) {
-			if *slack > solver.Sure || *world {
+			if *world {
 				return solver.SolveWide(ctx, clip, *slack, tracks, area, terrain, rough, air, nil)
 			}
 			return solver.Solve(ctx, clip, *slack, tracks, terrain, wx.Air, nil)

@@ -79,11 +79,7 @@ func bench(args []string) error {
 				clip.Start += (2*rng.Float64() - 1) * *slack
 				tracks := store.Between(clip.Start-*slack-solver.Before, clip.Start+clip.Duration()+*slack+15)
 				tracks = worsen(tracks, rng)
-				if *slack > solver.Sure {
-					a, err = solver.SolveWide(ctx, clip, *slack, tracks, geo.Region, terrain, wx.Air, wx.Air, nil)
-				} else {
-					a, err = solver.Solve(ctx, clip, *slack, tracks, terrain, wx.Air, nil)
-				}
+				a, err = solver.Solve(ctx, clip, *slack, tracks, terrain, wx.Air, nil)
 			} else {
 				a, err = solver.Solve(ctx, r.Clip, 0, worsen(r.Tracks, rng), terrain, wx.Air, nil)
 			}

@@ -146,3 +146,27 @@ func TestRivalsShown(t *testing.T) {
 	}
 	shoot(t, tt, "rivals")
 }
+
+// A weak guess is shown as one, and a lone aircraft's as bound to the time given.
+func TestWeakShown(t *testing.T) {
+	store := traffic(t)
+	a := newApp(store)
+	a.terrain = geo.FlatTerrain()
+	tt := start(t, a)
+	r := testRound(store, float64(time.Now().Unix())-100)
+	r.Known, r.Slack = false, 120
+	a.find = func(ctx context.Context, q game.Round, sky places, progress func(float64)) (solver.Answer, error) {
+		ans, err := told(r.Spot, 0)(ctx, q, sky, progress)
+		ans.Matches, ans.Clear = ans.Matches[:1], 5
+		return ans, err
+	}
+	go a.open(r)
+	waitFor(t, tt, "the solver", func() bool { return a.solving.Peek() == 1 })
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"only a guess", "Every 10 seconds that is off", "The solver's place"} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("no %q in %q", want, texts)
+		}
+	}
+	shoot(t, tt, "weak")
+}

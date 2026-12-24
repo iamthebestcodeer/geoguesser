@@ -53,10 +53,12 @@ func Clock(clip sound.Clip, tracks []flights.Track, at geo.LatLon, terrain *geo.
 }
 
 const (
-	Sure   = 10.0 // seconds of slack that one flight, and Solve, can do with
-	spare  = 2.0  // seconds beyond the slack that the clock may be moved for a better fit
-	unsure = 1.0  // seconds that any clock may be off
-	timed  = 16   // guesses whose clock is worked out closely
+	Sure   = 10.0   // seconds of slack that hardly matter to one flight
+	spare  = 2.0    // seconds beyond the slack that the clock may be moved for a better fit
+	stated = 1800.0 // seconds of slack with which the time stated still says something
+	short  = 600.0  // seconds of recording in which there may well be only one flight
+	unsure = 1.0    // seconds that any clock may be off
+	timed  = 16     // guesses whose clock is worked out closely
 )
 
 // time improves a guess's clock together with its spot, by the flights it has.

@@ -21,12 +21,9 @@ type places struct {
 
 // find asks the solver, with the search that suits the round.
 func find(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, error) {
-	switch {
-	case r.World:
+	if r.World {
 		// The weather of everywhere is only fetched for the few places left.
 		return solver.SolveWide(ctx, r.Clip, r.Slack, r.Tracks, geo.World, sky.terrain, (*weather.Weather)(nil).Air, sky.air, progress)
-	case r.Slack > solver.Sure:
-		return solver.SolveWide(ctx, r.Clip, r.Slack, r.Tracks, geo.Region, sky.terrain, sky.air, sky.air, progress)
 	}
 	return solver.Solve(ctx, r.Clip, r.Slack, r.Tracks, sky.terrain, sky.air, progress)
 }

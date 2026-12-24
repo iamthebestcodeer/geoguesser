@@ -317,12 +317,6 @@ func (a *app) solve(r game.Round) {
 			})
 		}
 		ans, err := a.find(ctx, r, places{terrain, air}, progress)
-		if err == nil && ans.Doubtful() {
-			err = errDoubtful
-			if r.Slack > 0 && ans.Clear >= solver.Weak && ans.Flights() < 2 {
-				err = errOneFlight
-			}
-		}
 		// Copies, for what is on screen still goes by the time first given.
 		h, t := *hum, *tone
 		var curves []heard
@@ -363,11 +357,6 @@ func (a *app) solve(r game.Round) {
 		})
 	}()
 }
-
-// errDoubtful stands in for an answer that would only mislead.
-var errDoubtful = errors.New("I couldn't make out an aircraft clearly enough to tell where this is")
-
-var errOneFlight = errors.New("I made out one aircraft, but without the exact time one is not enough to tell where this is")
 
 // roundWeather is the weather of the round's day.
 func (a *app) roundWeather() *weather.Weather {

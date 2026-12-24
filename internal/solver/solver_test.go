@@ -71,6 +71,22 @@ func TestSolveWide(t *testing.T) {
 	}
 }
 
+// One flight says nothing of the time, so the one stated is taken.
+func TestSolveOneByStatedTime(t *testing.T) {
+	one := []flights.Track{leg(1, 1200, 0, 0, 60, 60)}
+	a, err := Solve(context.Background(), heardAt(one, center), 40, one, geo.FlatTerrain(), still, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	best := math.Inf(1)
+	for _, g := range append([]Guess{a.Guess}, a.Others...) {
+		best = min(best, geo.Distance(g.Spot, center))
+	}
+	if best > 200 || !a.ByStatedTime() {
+		t.Errorf("%.0f m off, by the time stated %v: %+v", best, a.ByStatedTime(), a)
+	}
+}
+
 // One straight flight sounds the same from both sides: one of the answers must
 // be the spot.
 func TestSolveMirrored(t *testing.T) {

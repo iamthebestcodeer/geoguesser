@@ -86,12 +86,11 @@ type Answer struct {
 // to 16 with other spots close behind, before steady sounds were evened out, and
 // to nothing since. The faintest answers placed right come to 7 to 10. Score does
 // not tell them apart: six faint matches added up to 23.
-//
-// Without the time to a few seconds, one flight does not tell where along its
-// path the spot lies, unless it turned. Where several places fit, see Rivals.
-func (a Answer) Doubtful() bool {
-	return a.Clear < 8 || a.Clear < Weak && a.Tied() || a.Slack > Sure && a.Flights() < 2 && a.Tied()
-}
+func (a Answer) Doubtful() bool { return a.Clear < 8 || a.Clear < Weak && a.Tied() }
+
+// ByStatedTime reports whether the spot holds only if the time stated does: one
+// flight does not tell where along its path the spot lies.
+func (a Answer) ByStatedTime() bool { return a.Slack > Sure && a.Flights() == 1 && a.Clock == 0 }
 
 // Weak is the Clear below which an answer may well be wrong.
 const Weak = 18
@@ -163,27 +162,46 @@ type buffers struct {
 }
 
 // Solve searches the whole region for where a clip was recorded, at the time it
-// says or up to slack seconds from that, which should be no more than Sure. tracks
-// must cover the clip and Before seconds ahead of it, and slack each way. progress
-// is called with 0 to 1 from many goroutines.
+// says or up to slack seconds from that. tracks must cover the clip and Before
+// seconds ahead of it, and slack each way. progress is called with 0 to 1 from many
+// goroutines.
 //
 // It searches twice: from the flights, which places a single one too, and from the
-// sound as SolveWide does, for at a wrong time no spot fits several aircraft.
+// sound as SolveWide does, for at a wrong time no spot fits several aircraft. With
+// more slack than Sure, the first goes by the time stated, and is left out where a
+// long clip's aircraft settle time and place between them.
 func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
 	began := time.Now()
 	if progress == nil {
 		progress = func(float64) {}
 	}
 	slack = max(slack, unsure)
-	a, err := SolveWide(ctx, clip, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(0.2 * f) })
+	share := 0.2
+	if slack > Sure {
+		share = 0.6
+	}
+	a, err := SolveWide(ctx, clip, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
 	if err != nil && !errors.Is(err, ErrNothing) {
 		return a, err
 	}
-	b, err := byGrid(ctx, clip, slack, tracks, terrain, air, func(f float64) { progress(0.2 + 0.8*f) })
+	if slack > Sure && (slack > stated || err == nil && clip.Duration() > short && a.Flights() > 1 && !a.Tied()) {
+		return a, err
+	}
+	b, err := byGrid(ctx, clip, slack, tracks, terrain, air, func(f float64) { progress(share + (1-share)*f) })
 	if err != nil && !errors.Is(err, ErrNothing) {
 		return b, err
 	}
-	all := append([]Guess{a.Guess, b.Guess}, append(a.Others, b.Others...)...)
+	all := append([]Guess{b.Guess}, b.Others...)
+	for _, g := range append([]Guess{a.Guess}, a.Others...) {
+		// One straight flight fits as well at any clock, so the one stated is as
+		// good as what the search came upon.
+		if len(g.Matches) > 0 && g.Flights() == 1 && slack > Sure && slices.ContainsFunc(all, func(o Guess) bool {
+			return o.Clock == 0 && len(o.Matches) > 0 && o.Matches[0].Hex == g.Matches[0].Hex && o.Score > 0.85*g.Score
+		}) {
+			continue
+		}
+		all = append(all, g)
+	}
 	return conclude(all, Answer{Took: time.Since(began), Tried: a.Tried + b.Tried, Slack: slack})
 }
 
