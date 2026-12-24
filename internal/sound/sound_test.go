@@ -190,3 +190,21 @@ func TestSustained(t *testing.T) {
 		t.Fatal("compared a track missing part of the pass")
 	}
 }
+
+func TestAddRows(t *testing.T) {
+	row := make([]float32, Pitches+4)
+	for i := range row {
+		row[i] = float32(math.Cos(float64(i)))
+	}
+	for _, n := range []int{1, 7, 8, 9, Hum.pitches, Tone.pitches, Hum.pitches / 2, Tone.pitches / 2} {
+		want, got := append([]float32(nil), row...), append([]float32(nil), row...)
+		w := [4]float32{0.12, 0.34, 0.56, 0.78}
+		addScalar(want[:n], row[1:], row[2:], row[3:], row[4:], w)
+		addRows(got[:n], row[1:], row[2:], row[3:], row[4:], w)
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("length %d bin %d: got %g want %g", n, i, got[i], want[i])
+			}
+		}
+	}
+}

@@ -295,6 +295,13 @@ func (r *Ridges) center() {
 	}
 }
 
+func addScalar(acc, a, b, c, d []float32, w [4]float32) {
+	a, b, c, d = a[:len(acc)], b[:len(acc)], c[:len(acc)], d[:len(acc)]
+	for k := range acc {
+		acc[k] += w[0]*a[k] + w[1]*b[k] + w[2]*c[k] + w[3]*d[k]
+	}
+}
+
 // Match finds the pitch at which a modelled curve covers the brightest line.
 // heard has one entry per frame; weight, how much each frame counts. acc is
 // scratch space of Pitches entries.
@@ -320,10 +327,7 @@ func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pit
 		if held++; held == 4 {
 			held = 0
 			a, b, c, d := rows[0][:len(acc)], rows[1][:len(acc)], rows[2][:len(acc)], rows[3][:len(acc)]
-			wa, wb, wc, wd := ws[0], ws[1], ws[2], ws[3]
-			for k := range acc {
-				acc[k] += wa*a[k] + wb*b[k] + wc*c[k] + wd*d[k]
-			}
+			addRows(acc, a, b, c, d, ws)
 		}
 	}
 	for j := range held {
