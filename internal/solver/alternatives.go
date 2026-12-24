@@ -174,3 +174,65 @@ func (rec *Recording) passAlternatives(a Answer, tracks []flights.Track, terrain
 	a.Others = kept[:min(4, len(kept))]
 	return a
 }
+
+// If several places already represent the same secondary aircraft, give
+// one slot to a different plausible flight with evidence of changing RPM.
+// Keep both sides of the leading pass, and never replace a unique aircraft.
+func (rec *Recording) driftAlternative(a Answer, tracks []flights.Track, terrain *geo.Terrain, air AirAt) Answer {
+	if len(a.Rivals()) < 4 || len(a.Matches) != 1 || a.Clear < Weak || a.Slack > Sure || rec.Clip.Duration() > 2*passReach {
+		return a
+	}
+	seen := map[uint32]bool{a.Matches[0].Hex: true}
+	replace := -1
+	for i, g := range a.Others {
+		if len(g.Matches) != 1 || g.Interpolated {
+			for _, m := range g.Matches {
+				seen[m.Hex] = true
+			}
+			continue
+		}
+		id := g.Matches[0].Hex
+		if seen[id] && id != a.Matches[0].Hex {
+			replace = i
+		}
+		seen[id] = true
+	}
+	if replace < 0 {
+		return a
+	}
+	r := rec.fine
+	s := search{start: r.hum.Start, frames: len(r.hum.Frames), terrain: terrain}
+	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	var best Guess
+	var gain float64
+	for _, g := range a.all {
+		if g.Score <= rivalFraction*a.Score {
+			break
+		}
+		if len(g.Matches) != 1 || g.sustained <= 0 || g.Clear < Weak || seen[g.Matches[0].Hex] || !geo.Region.Contains(g.Spot) {
+			continue
+		}
+		c := s.at(g.Clock)
+		for _, t := range tracks {
+			if t.Hex != g.Matches[0].Hex {
+				continue
+			}
+			for _, p := range sound.Paths(t.Points) {
+				f := newFlight(t, p, rec.Clip, air)
+				if _, ok := c.hear(r, &f, g.Spot, &b); !ok {
+					continue
+				}
+				_, pitch := r.hum.Match(b.heard, b.weight, b.acc)
+				if v := r.hum.DriftGain(b.heard, b.weight, pitch); v > gain {
+					best, gain = g, v
+				}
+			}
+		}
+	}
+	if gain > 0 {
+		a.Others = slices.Clone(a.Others)
+		a.Others[replace] = best
+		slices.SortStableFunc(a.Others, func(x, y Guess) int { return cmp(y.Score, x.Score) })
+	}
+	return a
+}

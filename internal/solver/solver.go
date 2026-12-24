@@ -263,6 +263,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 		if sharpen == nil {
 			out = rec.gapAlternatives(ctx, out, tracks, terrain, air)
 		}
+		out = rec.driftAlternative(out, tracks, terrain, air)
 		out.Took = time.Since(began)
 	}
 	return out, err
