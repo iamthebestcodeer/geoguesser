@@ -228,3 +228,53 @@ func TestMatchScore(t *testing.T) {
 		}
 	}
 }
+
+// Two equally bright lines follow the same Doppler shift. One is visible
+// only through the closest part of the pass, the other in the much longer
+// tails. The distant frames together used to win just by lasting longer.
+func TestClosestPartOfPassOutweighsDistantTails(t *testing.T) {
+	const n = 240
+	track := leg(1, 0, 0, 0, 60, 60)
+	f := flight{path: sound.Paths(track.Points)[0], air: still(center, 0)}
+	s := search{start: 1.7e9, frames: n, terrain: geo.FlatTerrain()}
+	b := buffers{make([]sound.Heard, n), make([]float32, n), make([]float32, sound.Pitches)}
+	near, ok := s.hearFrames(sound.FrameHop, n, &f, center, &b)
+	if !ok {
+		t.Fatal("missing flyover")
+	}
+	spec := sound.Spectrogram{Frames: make([][]float32, n)}
+	for i, h := range b.heard {
+		row := make([]float32, 2048)
+		hz := 120.0
+		if h.Distance < math.Sqrt(3)*near {
+			hz = 85
+		}
+		k := int(hz * h.Shift / sound.BinWidth)
+		for j := k - 1; j <= k+2; j++ {
+			row[j] = 5
+		}
+		spec.Frames[i] = row
+	}
+	_, pitch := spec.Ridge(sound.Hum, 0).Match(b.heard, b.weight, b.acc)
+	if hz := sound.Hum.Hz(pitch); math.Abs(hz-85) > 1 {
+		t.Fatalf("matched %.1f Hz, want the 85 Hz line at closest approach", hz)
+	}
+}
+
+// Start between the points of the 25 m grid. On a clean pass the final
+// refinement should also resolve smaller along-track offsets.
+func TestSinglePassFineResolution(t *testing.T) {
+	track := leg(1, 0, 0, 0, 60, 60)
+	clip := heardAt([]flights.Track{track}, center)
+	spec := sound.Analyze(clip)
+	r := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	s := search{start: spec.Start, frames: len(spec.Frames), terrain: geo.FlatTerrain(), detectHum: leastDetect}
+	s.fly(track, sound.Paths(track.Points)[0], clip, still)
+	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	start := geo.NewFrame(center).LatLon(0, 10)
+	g := s.refine(r, start, &b)
+	_, along := geo.NewFrame(center).XY(g.Spot)
+	if g.Flights() != 1 || math.Abs(along) > 5 {
+		t.Fatalf("matched %d flights, %.1f m along track from the listener", g.Flights(), along)
+	}
+}

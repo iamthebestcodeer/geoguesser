@@ -542,7 +542,11 @@ func (s *search) hearFrames(hop float64, n int, f *flight, at geo.LatLon, b *buf
 	seconds := 0.0
 	for i, h := range heard {
 		if h.OK && h.Distance < 1.6*audible {
-			b.weight[from+i] = float32(near / h.Distance)
+			// Free-field pressure falls as 1/r, intensity as 1/r². Average the two
+			// relative weights to favor the closest part of the pass
+			// while retaining the pitch on approach and departure.
+			w := float32(near / h.Distance)
+			b.weight[from+i] = w * (1 + w) / 2
 			seconds += hop
 		}
 	}
@@ -642,11 +646,14 @@ func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
 		}
 		in = []found{top}
 	}
-	at = s.climb(r, at, in[:1], []float64{100, 50, 25}, b)
+	// Give a single pass the same final resolution as several. Two
+	// different paths can be very close in score even at 25 m spacing.
+	steps := []float64{100, 50, 25, 10}
+	at = s.climb(r, at, in[:1], steps, b)
 	// Placed by its main flight, the spot shows which others are there too.
 	total, all := s.judge(r, at, b)
 	if len(all) > 1 {
-		at = s.climb(r, at, all, []float64{100, 50, 25, 10}, b)
+		at = s.climb(r, at, all, steps, b)
 		total, all = s.judge(r, at, b)
 	}
 	g := Guess{Spot: at, Score: total, usual: [2]float32{s.detectHum, s.detectTone}}

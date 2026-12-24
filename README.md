@@ -197,20 +197,47 @@ An unanswered case counts as a miss.
 | First place | 100 m | 500 m | 1 km | Of |
 |---|---|---|---|---|
 | Geoguesser bd74af1, full tracks | 6 | 11 | 11 | 17 |
-| Geoguesser after, full tracks | 7 | 12 | 12 | 17 |
+| Geoguesser 2a420f3, full tracks | 7 | 12 | 12 | 17 |
+| Geoguesser now, full tracks | 8 | 14 | 14 | 17 |
 | Dopplergeist e61260e, published | 3 | 9 | 12 | 17 |
-| Geoguesser before and after, rough tracks first | 4 | 11 | 12 | 17 |
-| Five other days before and after, rough tracks first | 5 | 12 | 13 | 22 |
+| Geoguesser 2a420f3, rough tracks first | 4 | 11 | 12 | 17 |
+| Geoguesser now, rough tracks first | 6 | 13 | 13 | 17 |
+| Five other days at 2a420f3, rough tracks first | 5 | 12 | 13 | 22 |
+| Five other days now, rough tracks first | 4 | 11 | 13 | 22 |
 
-On N788BM_R03, a jet barely above the detection threshold helped the wrong
-propeller aircraft win. A second match now earns its bonus gradually as it
-rises above the threshold. The first place moved from 20,186 m off to 27 m.
-For three more misses (R18, R35 and R38), the closest of the five places
-shown was 191, 200 and 173 m away respectively. R36 and R57 have none
-within 1 km. Similar flights and the two sides of a straight path can be hard to tell apart.
+The first change reduced the bonus for a second aircraft barely above the
+detection threshold. The next gave more weight to the sound near closest
+approach, where the pitch often changes fastest, and refined single-aircraft
+locations down to the same 10 m step used for multiple aircraft. With full
+tracks, R18 went from 10,274 m off to 175 m and R35 from 8,722 m to 200 m.
+Both were close calls. With rough tracks first, R18 still went to the wrong
+aircraft, with a place 55 m away in third.
 
-This is a gain of one recording. The other days helped check the scoring
-change during development, so they are not an independent test.
+**Where the programs still differ.** Both put the right aircraft first in
+14 of 17 with full tracks. This uses the [published aircraft addresses](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/livermore-aircraft.csv).
+The command’s call sign check misses PXT795, which is N795MM.
+Geoguesser listed a place for all 17 and Dopplergeist for 16. Counting **any**
+listed place within 100 m, 500 m and 1 km gives 8, 15 and 15 for Geoguesser
+and 14, 15 and 16 for Dopplergeist. The lists have different lengths.
+Geoguesser shows at most five places. R38 had one 168 m away, while R36
+and R57 had none within 1 km. A listed place can be a guess, and the two
+programs use different rules for confidence.
+
+**Checks beyond the comparison.** Across all 40 recordings with rough tracks
+first, the change from 2a420f3 gained one first place at each distance
+(10, 24 and 26 now). On the five other days one mirrored flight switched
+to the correct side and another to the wrong side. With the May 17 start
+times stated three seconds early (`-late -3`), full tracks put 10 of 17
+within 1 km both times. Three seconds late (`-late 3`), the count fell
+from 12 to 11. A single straight flight can fit at several clock offsets
+by moving the listener along the flight path.
+
+The same two of six
+simulated New York rounds landed within 1 km before and after
+(`bench -day 2026-09-08 -length 90s -slack 5 -seed 392 -n 2`). These are
+small samples. The phone cases were used during development and cannot
+establish how often the change will help on new recordings.
+
 To repeat the comparison, use the dataset folder described below and omit
 N7PG_R60 when counting the May 17 results. Use a separate data folder for
 the rough search because a cached full day takes precedence over `-quick`.
