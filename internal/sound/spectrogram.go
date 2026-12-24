@@ -46,11 +46,14 @@ func Analyze(c Clip) *Spectrogram {
 	n := (len(x)-winSize)/hop + 1
 	s.Frames = make([][]float32, n)
 	tw := twiddles(fftSize)
+	var window [winSize]float64
+	for k := range window {
+		window[k] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(k)/(winSize-1))
+	}
 	parallel(n, func(i int) {
 		buf := make([]complex128, fftSize)
 		for k := range winSize {
-			w := 0.5 - 0.5*math.Cos(2*math.Pi*float64(k)/(winSize-1))
-			buf[k] = complex(x[i*hop+k]*w, 0)
+			buf[k] = complex(x[i*hop+k]*window[k], 0)
 		}
 		fft(buf, tw)
 		row := make([]float32, numBins)
@@ -64,37 +67,30 @@ func Analyze(c Clip) *Spectrogram {
 	return s
 }
 
-// selectBin finds one order statistic in a scratch window of finite levels.
-// Limit the partitioning work even on unusually shaped spectra.
-func selectBin(w []float32, k int) float32 {
-	for budget := 3 * len(w); len(w) > 12 && budget >= len(w); {
-		budget -= len(w)
-		pivot := w[len(w)/2]
-		i, j := 0, len(w)-1
-		for i <= j {
-			for w[i] < pivot {
-				i++
-			}
-			for w[j] > pivot {
-				j--
-			}
-			if i <= j {
-				w[i], w[j] = w[j], w[i]
-				i++
-				j--
-			}
+// levelWindow keeps an exact sorted copy of a small moving window.
+type levelWindow struct {
+	lo, hi int
+	levels []float32
+}
+
+// Both ends advance together, by less than one window.
+func (w *levelWindow) move(row []float32, lo, hi int) []float32 {
+	v := w.levels
+	if len(v) == 0 {
+		v = append(v, row[lo:hi]...)
+		slices.Sort(v)
+	} else {
+		for _, x := range row[w.lo:lo] {
+			i, _ := slices.BinarySearch(v, x)
+			v = slices.Delete(v, i, i+1)
 		}
-		if k <= j {
-			w = w[:j+1]
-		} else if k >= i {
-			w = w[i:]
-			k -= i
-		} else {
-			return pivot
+		for _, x := range row[w.hi:hi] {
+			i, _ := slices.BinarySearch(v, x)
+			v = slices.Insert(v, i, x)
 		}
 	}
-	slices.Sort(w)
-	return w[k]
+	w.lo, w.hi, w.levels = lo, hi, v
+	return v
 }
 
 // whiten removes the shape of the background: per frame, the level of the
@@ -105,11 +101,11 @@ func (s *Spectrogram) whiten() {
 	parallel(len(s.Frames), func(i int) {
 		row := s.Frames[i]
 		base := make([]float32, numBins/stride+2)
-		var w []float32
+		var win levelWindow
 		for k := range base {
 			c := min(k*stride, numBins-1)
-			w = append(w[:0], row[max(0, c-half):min(numBins, c+half+1)]...)
-			base[k] = selectBin(w, len(w)/2)
+			w := win.move(row, max(0, c-half), min(numBins, c+half+1))
+			base[k] = w[len(w)/2]
 		}
 		out := make([]float32, numBins)
 		for b := range out {
@@ -129,7 +125,7 @@ func (s *Spectrogram) whiten() {
 		for i, f := range s.Frames {
 			col[i] = f[b]
 		}
-		var w []float32
+		var win levelWindow
 		last := -1
 		steady := float32(0)
 		for i, f := range s.Frames {
@@ -137,8 +133,8 @@ func (s *Spectrogram) whiten() {
 				lo := max(0, min(i-reach, n-2*reach))
 				if lo != last {
 					last = lo
-					w = append(w[:0], col[lo:min(n, lo+2*reach)]...)
-					steady = selectBin(w, len(w)*2/5) - usual
+					w := win.move(col, lo, min(n, lo+2*reach))
+					steady = w[len(w)*2/5] - usual
 				}
 			}
 			// The log of noise power spreads by about 1.28.

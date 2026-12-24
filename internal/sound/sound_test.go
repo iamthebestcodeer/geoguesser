@@ -210,18 +210,22 @@ func TestAddRows(t *testing.T) {
 	}
 }
 
-func TestSelectBin(t *testing.T) {
-	for n := 1; n <= 101; n++ {
+func TestSlidingLevels(t *testing.T) {
+	for _, n := range []int{1, 37, 60, 61, 101, 500} {
 		for _, period := range []int{1, 3, 31, 107} {
 			row := make([]float32, n)
 			for i := range row {
 				row[i] = float32((i*13 + n) % period)
 			}
-			sorted := slices.Clone(row)
-			slices.Sort(sorted)
-			for _, k := range []int{0, n * 2 / 5, n / 2, n - 1} {
-				if got := selectBin(slices.Clone(row), k); got != sorted[k] {
-					t.Fatalf("n %d rank %d got %g want %g", n, k, got, sorted[k])
+			for _, stride := range []int{4, 8} {
+				var win levelWindow
+				for i := 0; i < n; i += stride {
+					lo, hi := max(0, i-50), min(n, i+51)
+					sorted := slices.Clone(row[lo:hi])
+					slices.Sort(sorted)
+					if !slices.Equal(win.move(row, lo, hi), sorted) {
+						t.Fatalf("size %d period %d window [%d,%d)", n, period, lo, hi)
+					}
 				}
 			}
 		}
