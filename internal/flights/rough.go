@@ -5,8 +5,9 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"errors"
-	"io"
+	"hash/crc32"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -40,13 +41,75 @@ type rough struct {
 	above    []above
 }
 
-// add reads one half-hour file.
-func (r *rough) add(raw []byte) error {
+// regionalHeat keeps the original record order and all time and callsign
+// records, including names announced before an aircraft entered the box.
+// The result can serve any interval within the same half hour.
+func regionalHeat(b []byte, box geo.Box) []byte {
+	var out []byte
+	started := false
+	for len(b) >= heatEntry {
+		e := b[:heatEntry]
+		b = b[heatEntry:]
+		mark := binary.LittleEndian.Uint32(e) == heatMark
+		started = started || mark
+		if !started {
+			continue
+		}
+		lat := int32(binary.LittleEndian.Uint32(e[4:]))
+		if !mark && lat < heatInfo && !box.Contains(geo.LatLon{Lat: float64(lat) / 1e6, Lon: float64(int32(binary.LittleEndian.Uint32(e[8:]))) / 1e6}) {
+			continue
+		}
+		out = append(out, e...)
+	}
+	return out
+}
+
+// A derived cache is disposable. Bind it to the compressed source and
+// exact bounds, and verify it before changing the caller's track lists.
+func heatRecords(raw []byte, box geo.Box, file string) ([]byte, error) {
+	var key []byte
+	if box != geo.World {
+		key = append(key, "RGN1"...)
+		for _, v := range []float64{box.South, box.West, box.North, box.East} {
+			key = binary.LittleEndian.AppendUint64(key, math.Float64bits(v))
+		}
+		key = binary.LittleEndian.AppendUint32(key, crc32.ChecksumIEEE(raw))
+		if cache, err := os.ReadFile(file); err == nil && len(cache) >= len(key)+4+heatEntry && bytes.HasPrefix(cache, key) {
+			records := cache[len(key)+4:]
+			if crc32.ChecksumIEEE(records) == binary.LittleEndian.Uint32(cache[len(key):]) {
+				return records, nil
+			}
+		}
+	}
 	z, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	b, err := io.ReadAll(z)
+	defer z.Close()
+	var buf bytes.Buffer
+	// Gzip's final size is only an allocation hint. Read through EOF to
+	// verify the checksum, including on the first request for a short clip.
+	size := binary.LittleEndian.Uint32(raw[len(raw)-4:])
+	if size <= 128<<20 {
+		buf.Grow(int(size) + 512)
+	}
+	if _, err = buf.ReadFrom(z); err != nil {
+		return nil, err
+	}
+	if box == geo.World {
+		return buf.Bytes(), nil
+	}
+	records := regionalHeat(buf.Bytes(), box)
+	if len(records) > 0 && len(records) < len(raw) {
+		key = binary.LittleEndian.AppendUint32(key, crc32.ChecksumIEEE(records))
+		_ = put(file, append(key, records...))
+	}
+	return records, nil
+}
+
+// add reads one half-hour file.
+func (r *rough) add(raw []byte, file string) error {
+	b, err := heatRecords(raw, r.box, file)
 	if err != nil {
 		return err
 	}

@@ -233,7 +233,7 @@ func (q *quick) rough(ctx context.Context, box geo.Box, a, b float64, progress f
 	for _, h := range halves {
 		raw, err := os.ReadFile(h.file)
 		if err == nil {
-			err = all.add(raw)
+			err = all.add(raw, h.file+".region")
 		}
 		if err != nil {
 			// Begin anew the next time, in case the archive was changed.
@@ -241,6 +241,9 @@ func (q *quick) rough(ctx context.Context, box geo.Box, a, b float64, progress f
 			os.Remove(q.layoutFile(h.day))
 			return nil, err
 		}
+	}
+	if box != geo.World {
+		keepNewest(q.dir, "*.heat.region", heatsKept)
 	}
 	return all.tracks(), ctx.Err()
 }
