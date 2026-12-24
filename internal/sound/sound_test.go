@@ -243,3 +243,27 @@ func TestWorkerLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestLevelIndex(t *testing.T) {
+	for n := 0; n <= 128; n++ {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(i/3 - 20)
+		}
+		check := func(x float32) {
+			want, _ := slices.BinarySearch(v, x)
+			if got := levelIndex(v, x); got != want {
+				t.Fatalf("n=%d x=%g: index %d, want %d", n, x, got, want)
+			}
+		}
+		for x := float32(-21); x <= 24; x += 0.5 {
+			check(x)
+		}
+		check(float32(math.NaN()))
+		if n > 0 {
+			v[0] = float32(math.NaN())
+			check(-21)
+			check(float32(math.NaN()))
+		}
+	}
+}

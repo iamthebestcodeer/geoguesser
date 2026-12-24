@@ -28,3 +28,33 @@ loop:
  JNZ loop
  VZEROUPPER
  RET
+
+// Find the first lane where x <= v[i]. Overlap the last vector with
+// the preceding one so even the final load stays within the window.
+TEXT ·lowerAVX(SB), NOSPLIT, $0-32
+ MOVQ v+0(FP), AX
+ MOVQ n+8(FP), CX
+ VBROADCASTSS x+16(FP), Y0
+ SUBQ $8, CX
+ XORQ DX, DX
+scan:
+ VCMPPS $2, (AX)(DX*4), Y0, Y1
+ VMOVMSKPS Y1, BX
+ TESTL BX, BX
+ JNZ found
+ CMPQ DX, CX
+ JE end
+ ADDQ $8, DX
+ CMPQ DX, CX
+ CMOVQGT CX, DX
+ JMP scan
+found:
+ BSFL BX, BX
+ ADDQ BX, DX
+ JMP done
+end:
+ ADDQ $8, DX
+done:
+ MOVQ DX, ret+24(FP)
+ VZEROUPPER
+ RET

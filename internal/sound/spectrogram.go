@@ -81,11 +81,11 @@ func (w *levelWindow) move(row []float32, lo, hi int) []float32 {
 		slices.Sort(v)
 	} else {
 		for _, x := range row[w.lo:lo] {
-			i, _ := slices.BinarySearch(v, x)
+			i := levelIndex(v, x)
 			v = slices.Delete(v, i, i+1)
 		}
 		for _, x := range row[w.hi:hi] {
-			i, _ := slices.BinarySearch(v, x)
+			i := levelIndex(v, x)
 			v = slices.Insert(v, i, x)
 		}
 	}
