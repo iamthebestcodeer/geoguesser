@@ -37,6 +37,7 @@ const (
 // app is the window's state. Signals and plain fields alike are touched only
 // on the UI thread; other goroutines go through post.
 type app struct {
+	prefs   preferences
 	store   *flights.Store
 	dir     string // where the last recording is kept; empty to not keep it
 	terrain *geo.Terrain
@@ -110,6 +111,7 @@ type plane struct {
 
 func newApp(store *flights.Store) *app {
 	return &app{
+		prefs:   defaults(),
 		store:   store,
 		wall:    time.Now,
 		awake:   func() func() { return func() {} },
@@ -137,7 +139,7 @@ func newApp(store *flights.Store) *app {
 		seconds: ui.NewSignal(0.0),
 		hour:    ui.NewSignal(clearestHour),
 		begin:   ui.NewSignal(0.0),
-		how:     ui.NewSignal(sureness[1].name),
+		how:     ui.NewSignal(defaults().Timing),
 		where:   ui.NewSignal(nearHere),
 	}
 }
@@ -160,6 +162,10 @@ func runApp() error {
 	defer stop()
 	a := newApp(store)
 	a.dir = dir
+	if dir != "" {
+		a.applyPrefs(readPrefs(dir))
+		sound.LimitWorkers([...]int{0, 4, 1}[a.prefs.Workers])
+	}
 	a.awake = func() func() { return mygo.Power.KeepAwake("Recording passing aircraft", false) }
 	a.backend = newBackend()
 	a.choose = chooseFile

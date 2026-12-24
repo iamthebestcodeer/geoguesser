@@ -20,6 +20,14 @@ func workerCount(cpus int, limit string) int {
 	return n
 }
 
+// LimitWorkers lowers the initial CPU budget. Call only at startup,
+// before starting any background work or allocating worker buffers.
+func LimitWorkers(limit int) {
+	if limit > 0 {
+		workers = min(workers, limit)
+	}
+}
+
 // Workers is how many goroutines Parallel uses.
 func Workers() int { return workers }
 

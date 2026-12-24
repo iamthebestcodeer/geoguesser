@@ -137,6 +137,8 @@ var sureness = []struct {
 	name  string
 	slack float64 // seconds
 }{
+	{"to 1 second", 1},
+	{"to 5 seconds", 5},
 	{"to 10 seconds", 10},
 	{"to 2 minutes", 120},
 	{"to 10 minutes", 600},

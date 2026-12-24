@@ -18,20 +18,20 @@ import (
 )
 
 var (
-	ink    = s.RGBA(17, 22, 31, 255)
-	panel  = s.RGBA(25, 32, 44, 255)
+	ink    = s.RGBA(12, 21, 29, 255)
+	panel  = s.RGBA(20, 36, 46, 255)
 	line   = s.RGBA(52, 63, 81, 255)
 	paper  = s.RGBA(233, 236, 240, 255)
 	faint  = s.RGBA(152, 164, 181, 255)
-	hum    = s.RGBA(255, 193, 92, 255)  // propellers, and the curve they make
+	hum    = s.RGBA(255, 192, 94, 255)  // propellers, and the curve they make
 	you    = s.RGBA(255, 112, 96, 255)  // the player's pin
 	truth  = s.RGBA(116, 214, 150, 255) // where it really was
-	robot  = s.RGBA(122, 184, 255, 255) // the solver
+	robot  = s.RGBA(107, 202, 255, 255) // the solver
 	shadow = s.RGBA(8, 11, 16, 190)
 
 	root    = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(ink))
-	bar     = s.Of(s.Width(s.Fill), s.Padding(10, 14), s.Gap(12), s.Align(s.Center))
-	side    = s.Of(s.Width(300), s.NoShrink(true), s.Height(s.Fill), s.Padding(16), s.Gap(14), s.Background(panel))
+	bar     = s.Of(s.Width(s.Fill), s.Padding(12, 16), s.Gap(10), s.Align(s.Center))
+	side    = s.Of(s.Width(334), s.NoShrink(true), s.Height(s.Fill), s.Padding(16), s.Gap(14), s.Background(panel))
 	heading = s.Of(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(paper))
 	body    = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(faint))
 	strong  = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(paper))
@@ -49,9 +49,10 @@ func theme() *ui.Theme {
 func (a *app) view() {
 	t := theme()
 	ui.Current().SetThemes(t, t)
+	settings := ui.NewSignal(false)
 	ui.Column().Style(root).Children(func() {
 		ui.Row().Style(bar).Children(func() {
-			ui.Text("Geoguesser").Style(s.FontSize(17), s.FontWeight(s.Bold))
+			ui.Text("Geoguesser").Style(s.FontSize(19), s.FontWeight(s.Bold), s.TextColor(hum))
 			ui.Text(a.feed.Get).Label("Feed").Style(body, s.Grow(1), s.SingleLine(true))
 			ui.Text(func() string {
 				if a.rounds.Get() == 0 {
@@ -59,7 +60,7 @@ func (a *app) view() {
 				}
 				return fmt.Sprintf("%d points in %d", a.total.Get(), a.rounds.Get())
 			}).Style(strong)
-			ui.Segmented(a.level, "Easy", "Normal", "Hard").Label("Noise level")
+
 			ui.Dynamic(func() {
 				mics := a.mics.Get()
 				if len(mics) == 0 {
@@ -77,7 +78,7 @@ func (a *app) view() {
 						}
 					}
 					return ""
-				}).Label("Microphone").Style(s.Width(230)).Disabled(func() bool { return a.phase.Get() == recording })
+				}).Label("Microphone").Style(s.Width(164)).Disabled(func() bool { return a.phase.Get() == recording })
 			})
 			ui.Button(func() string {
 				if a.phase.Get() == recording {
@@ -91,7 +92,7 @@ func (a *app) view() {
 					a.record()
 				}
 			})
-			ui.Button(func() string {
+			ui.PrimaryButton(func() string {
 				if a.phase.Get() == preparing {
 					return "Cancel"
 				}
@@ -104,21 +105,23 @@ func (a *app) view() {
 					a.pick()
 				}
 			})
-			ui.PrimaryButton("New round").Disabled(func() bool {
+			ui.Button("New round").Disabled(func() bool {
 				p := a.phase.Get()
 				return !a.ready.Get() || p == preparing || p == recording
 			}).OnClick(a.newRound)
+			ui.Button("Settings").OnClick(func() { settings.Set(true) })
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			a.mapView()
 			ui.Column().Style(side).Children(a.sidebar)
 		})
-		a.spectrogramView()
+		ui.Show(func() bool { p := a.phase.Get(); return p == guessing || p == revealed }, a.spectrogramView)
 	}).OnFileDrop(func(names []string) {
 		if p := a.phase.Peek(); len(names) > 0 && a.ready.Peek() && p != recording && p != preparing {
 			go a.load(names[0])
 		}
 	})
+	a.settings(settings)
 	asking := ui.NewSignal(false)
 	ui.Effect(func() { asking.Set(a.opened.Get() != "") })
 	ui.Effect(func() {
@@ -134,7 +137,7 @@ func (a *app) view() {
 
 // askWhen asks when the opened recording was made.
 func (a *app) askWhen() {
-	ui.Text("When do you think this was recorded?").Style(heading)
+	ui.Text("Recording start · local time").Style(heading)
 	about := a.opened.Peek() + ", " + clock(a.clip.Duration()) + " long."
 	if a.from != "" {
 		about += " The time below is from " + a.from + ". Correct it if you know better."
@@ -160,15 +163,12 @@ func (a *app) askWhen() {
 		ui.Text("Only an hour is searched for the place. The time above is still when the whole file began.").Style(body)
 	}
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Text("Right").Style(strong)
-		var ways []string
-		for _, w := range sureness {
-			ways = append(ways, w.name)
-		}
+		ui.Text("Time known").Style(strong)
+		ways := timeChoices()
 		ui.Select(a.how, ways).Label("How sure").Style(s.Width(150))
 	})
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Text("Look").Style(strong)
+		ui.Text("Search").Style(strong)
 		ui.Select(a.where, []string{nearHere, anywhere}).Label("Where to look").Style(s.Width(280))
 	})
 	ui.Text("When it began, in this computer's time zone. The app works out the exact time from the aircraft. The less sure you are, the longer it takes, and the more aircraft it needs to hear.").Style(body)
@@ -198,8 +198,17 @@ func (a *app) sidebar() {
 			a.redraw.Get()
 			switch a.phase.Get() {
 			case idle:
-				ui.Text("Where was this heard?").Style(heading)
-				ui.Text("Each round is a recording from a hidden spot around New York and New Jersey, made of flights from the last six hours. A propeller's hum falls in pitch as it passes. Work out which aircraft you hear, and from where.").Style(body)
+				ui.Text("Locate a recording").Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(paper))
+				ui.Text("Drop audio or video here, or open a file. Set the start time and search area to compare its pitch changes with aircraft tracks.").Style(body)
+				ui.Text("Live microphone").Style(heading)
+				ui.Text("Choose a microphone above and select Record here. A quiet window and several passing aircraft work best.").Style(body)
+				ui.Text("Practice").Style(heading)
+				ui.Text("Find a hidden location around New York using recent flights and simulated audio.").Style(body)
+				ui.Segmented(a.level, "Easy", "Normal", "Hard").Label("Noise level")
+				ui.Text("Map key").Style(heading)
+				ui.Text("▲   Propeller aircraft").Style(strong, s.TextColor(hum))
+				ui.Text("●   Your pin").Style(strong, s.TextColor(you))
+				ui.Text("●   Solver location").Style(strong, s.TextColor(robot))
 			case preparing:
 				ui.Text("Preparing the recording").Style(heading)
 			case recording:
@@ -562,7 +571,7 @@ func (a *app) drawSpectrogram(p *ui.Painter, r ui.Rect) {
 	p.Clip(at, 0, func() {
 		// Beside the lines, not over them, so that both can be seen.
 		curve := func(f fit, name string, col s.Color) {
-			most := 3.0
+			most := float64(a.prefs.Harmonics + 1)
 			if f.tone {
 				most = 1
 			}
@@ -784,6 +793,9 @@ func (a *app) drawTiles(p *ui.Painter, r ui.Rect, c camera) {
 func (a *app) drawPlanes(p *ui.Painter, r ui.Rect, c camera) {
 	now, picked := a.now(), a.picked.Peek()
 	for _, pl := range a.planes {
+		if a.prefs.Traffic == 1 && pl.kind == flights.Jet && pl.track.Hex != picked {
+			continue
+		}
 		at, vel, ok := pl.at(now)
 		if !ok {
 			continue
@@ -795,6 +807,9 @@ func (a *app) drawPlanes(p *ui.Painter, r ui.Rect, c camera) {
 		from, to := now-trail, now
 		if pl.track.Hex == picked {
 			from, to = a.round.Clip.Start, a.round.Clip.Start+a.round.Clip.Duration()
+		}
+		if a.prefs.Trails == 2 || a.prefs.Trails == 1 && pl.track.Hex != picked {
+			from = to + 1
 		}
 		var pts [][2]float32
 		for t := from; t <= to; t += 2 {
@@ -818,7 +833,7 @@ func (a *app) drawPlanes(p *ui.Painter, r ui.Rect, c camera) {
 		if pl.track.Hex == picked {
 			p.StrokePath(new(ui.Path).Circle(x, y, 13), 1.5, hum)
 			label(p, pl.track.Name(), x+17, y-8, hum)
-		} else if pl.kind != flights.Jet && c.zoom >= 9.5 {
+		} else if a.prefs.Labels == 1 || a.prefs.Labels == 0 && pl.kind != flights.Jet && c.zoom >= 9.5 {
 			label(p, pl.track.Name(), x+10, y-8, paper)
 		}
 	}
