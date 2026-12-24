@@ -65,7 +65,8 @@ type app struct {
 	opened  *ui.Signal[string]    // the file whose time is being asked for; empty if none
 	when    *ui.Signal[time.Time] // when it is thought to have been recorded
 	seconds *ui.Signal[float64]   // of that time
-	begin   *ui.Signal[float64]   // minutes into the file that the search starts at
+	hour    *ui.Signal[string]    // which hour of a longer file to search: clearestHour or chosenHour
+	begin   *ui.Signal[float64]   // minutes into the file that chosenHour starts at
 	how     *ui.Signal[string]    // how sure of it: a name in sureness
 	where   *ui.Signal[string]    // where to look: nearHere or anywhere
 
@@ -134,6 +135,7 @@ func newApp(store *flights.Store) *app {
 		opened:  ui.NewSignal(""),
 		when:    ui.NewSignal(time.Time{}),
 		seconds: ui.NewSignal(0.0),
+		hour:    ui.NewSignal(clearestHour),
 		begin:   ui.NewSignal(0.0),
 		how:     ui.NewSignal(sureness[1].name),
 		where:   ui.NewSignal(nearHere),
@@ -318,7 +320,10 @@ func (a *app) solve(r game.Round) {
 				}
 			})
 		}
-		ans, err := a.find(ctx, r, places{terrain, air}, progress)
+		ans, tracks, err := a.find(ctx, r, places{terrain, air}, progress)
+		if tracks != nil {
+			planes = planesOf(tracks)
+		}
 		// Copies, for what is on screen still goes by the time first given.
 		h, t := *hum, *tone
 		var curves []heard
@@ -345,7 +350,7 @@ func (a *app) solve(r game.Round) {
 			a.answer, a.failure = ans, err
 			if err == nil {
 				a.round.Clip.Start += ans.Clock
-				a.hum, a.tone, a.heard = &h, &t, curves
+				a.hum, a.tone, a.heard, a.planes = &h, &t, curves, planes
 			}
 			a.solving.Set(1)
 			if !r.Known && err == nil {

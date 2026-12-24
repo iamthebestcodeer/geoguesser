@@ -4,10 +4,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log"
 	"path/filepath"
 	"time"
 
 	"geoguesser/internal/flights"
+	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
 	"geoguesser/internal/weather"
@@ -53,6 +55,7 @@ func realBench(args []string) error {
 	slack := fs.Float64("slack", 0, "seconds that the time may be off, for the solver to work out")
 	late := fs.Float64("late", 0, "seconds to state the time wrong by")
 	world := fs.Bool("world", false, "search the whole world, and not only where the recording is known to be from")
+	quick := fs.Bool("quick", false, "rule out most aircraft by rough positions first, as the app does")
 	only := fs.Int("only", 0, "number of the one recording to use, from 1")
 	fs.Parse(args)
 	dir, err := flights.DefaultDir()
@@ -78,9 +81,29 @@ func realBench(args []string) error {
 		at := time.Unix(int64(clip.Start), 0)
 		wx, err := weather.Fetch(ctx, at.Add(-time.Hour), at.Add(3*time.Hour))
 		if err != nil {
-			return err
+			if !*world {
+				return err
+			}
+			log.Printf("without the weather: %v", err) // as the app would go on
 		}
 		room := max(*slack, 700)
+		if *quick {
+			from, to := clip.Start-*slack-solver.Before, clip.Start+clip.Duration()+*slack+15
+			began := time.Now()
+			tracks, exact, err := flights.Quick(ctx, dir, *world, from, to, nil)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%d aircraft, exact %v, after %s\n", len(tracks), exact == nil, time.Since(began).Round(time.Millisecond))
+			sky := places{terrain, wx.Air}
+			if *world {
+				sky.air = weather.NewWorld(ctx, at.Add(-time.Hour), at.Add(3*time.Hour)).Air
+			}
+			round := game.Round{Clip: clip, Tracks: tracks, Slack: *slack, World: *world, Exact: exact}
+			a, _, err := find(ctx, round, sky, func(float64) {})
+			report(r.name, a, r.spot, err)
+			continue
+		}
 		tracks, err := flights.Archive(ctx, dir, clip.Start-room-solver.Before, clip.Start+clip.Duration()+room+15, nil)
 		if err != nil {
 			return err
@@ -109,20 +132,24 @@ func realBench(args []string) error {
 			return solver.Solve(ctx, clip, *slack, tracks, terrain, wx.Air, nil)
 		}
 		a, err := solve()
-		if err != nil {
-			fmt.Printf("%s: %v\n", r.name, err)
-			continue
-		}
-		fmt.Printf("%s: %.0f m off, clock %+.2f s, score %.1f, clear %.1f, doubtful %v in %s", r.name, geo.Distance(a.Spot, r.spot), a.Clock, a.Score, a.Clear, a.Doubtful(), a.Took.Round(time.Millisecond))
-		for _, m := range a.Matches {
-			fmt.Printf(", %s at %.0f Hz (%.1f)", m.Name, m.Pitch, m.Score)
-		}
-		fmt.Println()
-		for _, g := range a.Others {
-			fmt.Printf("    other: %.0f m off, clock %+.2f s, score %.1f\n", geo.Distance(g.Spot, r.spot), g.Clock, g.Score)
-		}
+		report(r.name, a, r.spot, err)
 	}
 	return nil
+}
+
+func report(name string, a solver.Answer, spot geo.LatLon, err error) {
+	if err != nil {
+		fmt.Printf("%s: %v\n", name, err)
+		return
+	}
+	fmt.Printf("%s: %.0f m off, clock %+.2f s, score %.1f, clear %.1f, doubtful %v in %s", name, geo.Distance(a.Spot, spot), a.Clock, a.Score, a.Clear, a.Doubtful(), a.Took.Round(time.Millisecond))
+	for _, m := range a.Matches {
+		fmt.Printf(", %s at %.0f Hz (%.1f)", m.Name, m.Pitch, m.Score)
+	}
+	fmt.Println()
+	for _, g := range a.Others {
+		fmt.Printf("    other: %.0f m off, clock %+.2f s, score %.1f\n", geo.Distance(g.Spot, spot), g.Clock, g.Score)
+	}
 }
 
 func cmpFloat(a, b float64) int {

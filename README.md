@@ -34,7 +34,8 @@ its files. Flights, terrain and map tiles are kept in
   computer is kept awake meanwhile, but closing the lid may end the recording.
 - **Open recording** takes a sound or video file and asks when you think it was made
   and how sure you are: to 10 seconds, to half an hour, or only of the day. Of a
-  longer file you choose the hour to search. The app then works out the exact time
+  file longer than an hour, up to four, it listens for the hour with the clearest
+  aircraft and searches that, or you choose one. The app then works out the exact time
   along with the place. Dropping a file on the window does the same. With `ffmpeg`
   installed it reads nearly any kind. Look around New York and New Jersey, or
   anywhere in the world, for which the time has to be known to half an hour. Only
@@ -47,8 +48,11 @@ coordinates, as map sites take them.
 
 For anything before the last six hours, and for the whole world, the flights of
 that day come from [adsb.lol](https://adsb.lol)'s archive, which adds a day early
-on the next. That is about 4 GB to go through, of which some 100 MB is kept, for
-the last four days used.
+on the next. A day is about 4 GB, of which a search downloads a few hundred MB:
+first where every aircraft was, every ten seconds, for the half hours in question.
+Those rule out all but some 30 aircraft, and only of these it gets the full tracks.
+If only the day is known, the positions alone are about 1 GB. What was downloaded
+is kept for the next search, up to some 2 GB.
 
 The latest recording is kept in `last-recording` in the data folder, on this
 computer only, until the next one replaces it. Where it was made is not kept.
@@ -160,9 +164,9 @@ runner-up fit, against the best.
 
 | Known beforehand | Harbor | Texas 172 | Texas 435 |
 |---|---|---|---|
-| The region, and the time to 2 minutes | 37 m (60%) | 68 m (45%) | 123 m (73%) |
-| The region, and only the day | 71 m (67%) | 68 m (51%) | 101 m (97%) |
-| The time to 2 minutes, anywhere in the world | 133 m (67%) | 79 m (68%) | 100 m (81%) |
+| The region, and the time to 2 minutes | 13 m (65%) | 72 m (42%) | 101 m (77%) |
+| The region, and only the day | 76 m (64%) | 68 m (51%) | 101 m (97%) |
+| The time to 2 minutes, anywhere in the world | 65 m (63%) | 62 m (47%) | 97 m (87%) |
 
 The worldwide runs were made without the weather. "Only the day" left the time
 open by 21 hours; the clock of the harbor hour came out right to half a second.
@@ -177,23 +181,35 @@ The solver was improved while working with these three, so expect worse of other
 
 ### Phones
 
-[Seventeen recordings](https://zenodo.org/records/24075029) of about a minute by
-Praveen Pathak (CC BY 4.0), each of one propeller aircraft near Livermore,
-California. [Dopplergeist](https://github.com/1337isnot1337/DOPPLERGEIST) publishes
-its results on the same ones, with the same box of 35 by 33 km and flights from the
-same archive.
+[Forty recordings](https://zenodo.org/records/24075029) of about a minute, made on
+phones by Praveen Pathak (CC BY 4.0), each of one propeller aircraft or small jet
+near Livermore, California. [Dopplergeist](https://github.com/1337isnot1337/DOPPLERGEIST)
+publishes its results on those of one day, with the same box of 35 by 33 km and
+flights from the same archive.
 
-| Within | 100 m | 500 m | 1 km |
-|---|---|---|---|
-| Best answer, start time as published | 6 | 11 | 11 |
-| Best answer, start time stated 3 s late | 0 | 10 | 12 |
-| Best answer, start time stated 3 s early | 0 | 9 | 10 |
-| Best answer of Dopplergeist, start time to 5 s | 3 | 9 | 12 |
-| Any place that the app shows, as published | 7 | 15 | 15 |
+| Within | 100 m | 500 m | 1 km | Of |
+|---|---|---|---|---|
+| 17 May, start time as published | 6 | 11 | 11 | 18 |
+| 17 May, start time open by 2 minutes | 6 | 11 | 11 | 18 |
+| 17 May, start time stated 3 s late, full tracks | 0 | 10 | 12 | 18 |
+| 17 May, start time stated 3 s early, full tracks | 0 | 9 | 10 | 18 |
+| 17 May, Dopplergeist, start time to 5 s | 3 | 9 | 12 | |
+| The five other days, start time as published | 6 | 12 | 13 | 22 |
+| The same, any place that the app shows | | | 19 | 22 |
 
 One aircraft alone is often matched as well by another one elsewhere: when the best
 answer is wrong, the right one is mostly just behind it. The solver was not made
-with these recordings.
+with these recordings, and those of the other days were first tried when it was done.
+
+### Ruling aircraft out first
+
+The answers above, but for the two in Texas of only the day, were found with rough positions
+first and full tracks of some 30 aircraft after. Against full tracks of everything,
+that changes little: the harbor went from 37 to 13 m, the Texas ones from 68 to 72
+and from 123 to 101, and as many phones were placed. The rough positions are off by
+half a second and 10 m of height for the most part. What gets lost are the faintest:
+of the harbor hour's parts below, which were found with full tracks, the first and
+the third alone are no longer placed.
 
 ### Parts of the harbor hour
 

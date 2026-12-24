@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"log"
+	"slices"
 
+	"geoguesser/internal/flights"
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
@@ -10,8 +13,9 @@ import (
 )
 
 // finder looks for where a round was recorded. The window knows the solver only
-// as one, so that it can be tested without.
-type finder func(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, error)
+// as one, so that it can be tested without. The tracks are better ones than the
+// round had, or none.
+type finder func(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, []flights.Track, error)
 
 // places is the ground and the air that a search needs.
 type places struct {
@@ -19,11 +23,38 @@ type places struct {
 	air     solver.AirAt
 }
 
-// find asks the solver, with the search that suits the round.
-func find(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, error) {
-	if r.World {
-		// The weather of everywhere is only fetched for the few places left.
-		return solver.SolveWide(ctx, r.Clip, r.Slack, r.Tracks, geo.World, sky.terrain, (*weather.Weather)(nil).Air, sky.air, progress)
+// find asks the solver, with the search that suits the round. With rough tracks it
+// finds out which aircraft it can have been, and gets the exact tracks of only those.
+func find(ctx context.Context, r game.Round, sky places, progress func(float64)) (a solver.Answer, better []flights.Track, err error) {
+	sharpen := func(a solver.Answer) (solver.Answer, error) {
+		if r.Exact == nil {
+			return a, nil
+		}
+		exact, err := r.Exact(ctx, a.Heard(), nil)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("the answer rests on rough tracks: %v", err)
+			}
+			return a, ctx.Err()
+		}
+		if better == nil {
+			better = slices.Clone(r.Tracks)
+		}
+		for i, t := range better {
+			if k := slices.IndexFunc(exact, func(e flights.Track) bool { return e.Hex == t.Hex }); k >= 0 {
+				better[i] = exact[k]
+			}
+		}
+		return solver.Sharpen(ctx, r.Clip, a, better, sky.terrain, sky.air, func(float64) {})
 	}
-	return solver.Solve(ctx, r.Clip, r.Slack, r.Tracks, sky.terrain, sky.air, progress)
+	if !r.World {
+		a, err = solver.SolveRough(ctx, r.Clip, r.Slack, r.Tracks, sharpen, sky.terrain, sky.air, progress)
+		return a, better, err
+	}
+	// The weather of everywhere is only fetched for the few places left.
+	a, err = solver.SolveWide(ctx, r.Clip, r.Slack, r.Tracks, geo.World, sky.terrain, (*weather.Weather)(nil).Air, sky.air, progress)
+	if err == nil {
+		a, err = sharpen(a)
+	}
+	return a, better, err
 }

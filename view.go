@@ -148,10 +148,16 @@ func (a *app) askWhen() {
 	})
 	if whole := a.clip.Duration(); whole > maxRecord.Seconds() {
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text("Listen from minute").Style(strong)
-			ui.NumberInput(a.begin, 0, math.Floor((whole-minRecord.Seconds())/60), 1).Label("Listen from minute").Style(s.Width(120))
+			ui.Text("Listen to").Style(strong, s.Shrink(0))
+			ui.Select(a.hour, []string{clearestHour, chosenHour}).Label("Listen to").Style(s.Width(270))
 		})
-		ui.Text("Only an hour is searched at a time. Choose one with aircraft in it. The time above is still when the whole file began.").Style(body)
+		ui.Show(func() bool { return a.hour.Get() == chosenHour }, func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text("From minute").Style(strong)
+				ui.NumberInput(a.begin, 0, math.Floor((whole-minRecord.Seconds())/60), 1).Label("Listen from minute").Style(s.Width(120))
+			})
+		})
+		ui.Text("Only an hour is searched for the place. The time above is still when the whole file began.").Style(body)
 	}
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.Text("Right").Style(strong)
@@ -172,9 +178,12 @@ func (a *app) askWhen() {
 			return "To look worldwide, the time has to be known to half an hour."
 		}
 		if a.where.Get() == anywhere {
-			return "Worldwide only works for yesterday and before, and downloads about 4 GB."
+			return "Worldwide only works for yesterday and before."
 		}
-		return "For recordings from before the last six hours, about 4 GB of flights are downloaded, once for each day."
+		if a.how.Get() == toTheDay {
+			return "For recordings from before the last six hours, about 1 GB of flight positions is downloaded, as all of the day has to be looked at."
+		}
+		return "For recordings from before the last six hours, a few hundred MB of flights are downloaded. Aircraft that cannot be the ones heard are ruled out first."
 	}).Style(body)
 	ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
 		ui.Button("Cancel").OnClick(func() { a.opened.Set("") })

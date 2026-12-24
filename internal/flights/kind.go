@@ -14,10 +14,14 @@ const (
 	Propeller
 	Helicopter
 	Jet
+	Fast // a jet or a quick propeller aircraft, which is not known
 )
 
+// fastCategory stands for Fast where transponders tell a category.
+const fastCategory = "fast"
+
 func (k Kind) String() string {
-	return [...]string{"unknown type", "propeller", "helicopter", "jet"}[k]
+	return [...]string{"unknown type", "propeller", "helicopter", "jet", "fast aircraft"}[k]
 }
 
 // Tonal reports whether the aircraft may make the steady hum whose Doppler
@@ -57,6 +61,8 @@ func (m Meta) Kind() Kind {
 		return Jet
 	case "A7":
 		return Helicopter
+	case fastCategory:
+		return Fast
 	}
 	return Unknown
 }

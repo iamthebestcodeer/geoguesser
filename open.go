@@ -148,6 +148,9 @@ const (
 	day      = 24 * 3600.0
 	toTheDay = "to the day"
 
+	clearestHour = "the hour with the clearest aircraft"
+	chosenHour   = "an hour I choose"
+
 	nearHere = "around New York and New Jersey"
 	anywhere = "anywhere in the world"
 )
@@ -201,6 +204,7 @@ func (a *app) load(name string) {
 		a.message.Set("")
 		a.clip, a.from = clip, from
 		a.begin.Set(0)
+		a.hour.Set(clearestHour)
 		a.when.Set(at)
 		a.seconds.Set(float64(at.Second()))
 		a.opened.Set(filepath.Base(name))
@@ -237,7 +241,7 @@ func (a *app) search() {
 		at = time.Date(at.Year(), at.Month(), at.Day(), 12, 0, 0, 0, at.Location())
 	}
 	clip.Start = float64(at.Unix())
-	clip = excerpt(clip, a.begin.Peek()*60)
+	long, chosen, from := clip.Duration() > maxRecord.Seconds(), a.hour.Peek() == chosenHour, a.begin.Peek()*60
 	a.opened.Set("")
 	a.clip = sound.Clip{}
 	a.clear()
@@ -252,8 +256,20 @@ func (a *app) search() {
 		})
 	}
 	go func() {
+		if long && !chosen {
+			var err error
+			from, _, err = solver.Busiest(ctx, clip, maxRecord.Seconds(), func(f float64) {
+				tell(fmt.Sprintf("Listening for aircraft in the whole recording: %d%%", int(f*100)))
+			})
+			if err != nil {
+				return // canceled
+			}
+		}
+		if clip = excerpt(clip, from); long {
+			name += ", the part from " + clock(from) + " on"
+		}
 		from, to := clip.Start-slack-solver.Before, clip.Start+clip.Duration()+slack+15
-		tracks, sky, err := a.flightsOf(ctx, from, to, world, tell)
+		tracks, exact, sky, err := a.flightsOf(ctx, from, to, world, tell)
 		if err != nil {
 			a.post(func() {
 				if ctx.Err() == nil {
@@ -273,22 +289,22 @@ func (a *app) search() {
 			}
 		})
 		if ctx.Err() == nil {
-			a.open(game.Round{Clip: clip, Tracks: tracks, Slack: slack, World: world})
+			a.open(game.Round{Clip: clip, Tracks: tracks, Slack: slack, World: world, Exact: exact})
 		}
 	}()
 }
 
 // flightsOf returns what flew from one unix time to another, and the weather if
-// it is not that of the last hours, which the app has.
-func (a *app) flightsOf(ctx context.Context, from, to float64, world bool, tell func(string)) ([]flights.Track, *weather.Weather, error) {
+// it is not that of the last hours, which the app has. exact is as flights.Quick has it.
+func (a *app) flightsOf(ctx context.Context, from, to float64, world bool, tell func(string)) (tracks []flights.Track, exact flights.Exact, sky *weather.Weather, err error) {
 	now := float64(a.wall().Unix())
 	if from > now {
-		return nil, nil, errors.New("that time has not come yet")
+		return nil, nil, nil, errors.New("that time has not come yet")
 	}
 	first, last := a.store.Span()
 	if !world && !first.IsZero() && from >= float64(first.Unix()) && min(to, now-10) <= float64(last.Unix()) {
 		if tracks := a.store.Between(from, to); len(tracks) > 0 {
-			return tracks, nil, nil
+			return tracks, exact, nil, nil
 		}
 	}
 	tell("Looking for that day's flights")
@@ -297,22 +313,18 @@ func (a *app) flightsOf(ctx context.Context, from, to float64, world bool, tell 
 		w   *weather.Weather
 		err error
 	}
-	sky := make(chan reply, 1)
+	air := make(chan reply, 1)
 	if !world {
 		go func() {
 			w, err := weather.Fetch(ctx, time.Unix(int64(from), 0).Add(-time.Hour), time.Unix(int64(to), 0).Add(2*time.Hour))
-			sky <- reply{w, err}
+			air <- reply{w, err}
 		}()
 	}
 	shown := -1
-	get := flights.Archive
-	if world {
-		get = flights.ArchiveWorld
-	}
-	tracks, err := get(ctx, a.dir, from, to, func(f float64) {
+	tracks, exact, err = flights.Quick(ctx, a.dir, world, from, to, func(f float64) {
 		if p := int(f * 100); p != shown {
 			shown = p
-			tell(fmt.Sprintf("Going through that day's flights: %d%%. They are some gigabytes, once for each day.", p))
+			tell(fmt.Sprintf("Getting where everyone flew at that time: %d%%", p))
 		}
 	})
 	if err != nil {
@@ -322,18 +334,18 @@ func (a *app) flightsOf(ctx context.Context, from, to float64, world bool, tell 
 				err = errors.New("the world's flights of that day are not public yet. Try again tomorrow, or look around New York only")
 			}
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(tracks) == 0 {
-		return nil, nil, errors.New("none are known around here at that time")
+		return nil, nil, nil, errors.New("none are known around here at that time")
 	}
 	if world {
-		return tracks, nil, nil
+		return tracks, exact, nil, nil
 	}
 	tell("Getting that day's weather")
-	got := <-sky
+	got := <-air
 	if got.err != nil && ctx.Err() == nil {
 		a.post(func() { a.air.Set("No weather data for that day: the answer will be less exact.") })
 	}
-	return tracks, got.w, ctx.Err()
+	return tracks, exact, got.w, ctx.Err()
 }

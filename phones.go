@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"geoguesser/internal/flights"
+	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
 	"geoguesser/internal/weather"
@@ -30,6 +31,7 @@ func phoneBench(args []string) error {
 	late := fs.Float64("late", 0, "seconds to state the time wrong by")
 	day := fs.String("day", "2026-05-17", "day to use")
 	all := fs.Bool("all", false, "list the other places too")
+	quick := fs.Bool("quick", false, "rule out most aircraft by rough positions first, as the app does")
 	only := fs.String("only", "", "part of the name of the ones to use")
 	fs.Parse(args)
 	geo.Region = geo.Box{South: 37.55, West: -122.00, North: 37.85, East: -121.60}
@@ -77,11 +79,17 @@ func phoneBench(args []string) error {
 			return err
 		}
 		clip.Start = float64(start.UnixMilli())/1000 + *late
-		tracks, err := flights.Archive(ctx, dir, clip.Start-*slack-solver.Before, clip.Start+clip.Duration()+*slack+15, nil)
+		round := game.Round{Clip: clip, Slack: *slack}
+		from, to := clip.Start-*slack-solver.Before, clip.Start+clip.Duration()+*slack+15
+		if *quick {
+			round.Tracks, round.Exact, err = flights.Quick(ctx, dir, false, from, to, nil)
+		} else {
+			round.Tracks, err = flights.Archive(ctx, dir, from, to, nil)
+		}
 		if err != nil {
 			return err
 		}
-		a, err := solver.Solve(ctx, clip, *slack, tracks, terrain, wx.Air, nil)
+		a, _, err := find(ctx, round, places{terrain, wx.Air}, func(float64) {})
 		if err != nil {
 			fmt.Printf("%-11s %v\n", name, err)
 			continue

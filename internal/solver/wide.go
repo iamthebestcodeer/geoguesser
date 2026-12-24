@@ -200,7 +200,7 @@ func SolveWide(ctx context.Context, clip sound.Clip, slack float64, tracks []fli
 	}
 	for _, t := range tracks {
 		for _, p := range sound.PathsEvery(t.Points, 4) {
-			s.flights = append(s.flights, newFlight(t, p, clip, rough))
+			s.fly(t, p, clip, rough)
 		}
 	}
 	coarse := sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
@@ -324,6 +324,10 @@ func (s *search) ballot(clock float64, hums, tones [][]pass, area geo.Box, most 
 		if f.path.End() < start-Before || f.path.Start > end {
 			continue
 		}
+		who := int32(i)
+		if f.either && f.tone {
+			who-- // it speaks once, whatever it is
+		}
 		list, speeds := hums, humSpeeds
 		if f.tone {
 			list, speeds = tones, toneSpeeds
@@ -366,7 +370,7 @@ func (s *search) ballot(clock float64, hums, tones [][]pass, area geo.Box, most 
 							continue
 						}
 						x, y := globe(q)
-						votes = append(votes, vote{x, y, int32(i), float32(p.at), float32(250 + 0.1*p.dist), float32(p.pitch), f.tone, score})
+						votes = append(votes, vote{x, y, who, float32(p.at), float32(250 + 0.1*p.dist), float32(p.pitch), f.tone, score})
 						if off < 200 {
 							break
 						}
@@ -592,7 +596,7 @@ func (s *search) total(r sheets, at []geo.LatLon, by []uint32, b *buffers) (floa
 	var sum float32
 	var main []uint32
 	for i, v := range in {
-		if slices.ContainsFunc(in[:i], v.same) {
+		if slices.ContainsFunc(in[:i], func(o vote) bool { return v.same(o) || twins(&s.flights[v.f], &s.flights[o.f]) }) {
 			continue
 		}
 		sum += v.score

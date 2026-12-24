@@ -43,9 +43,12 @@ func Archive(ctx context.Context, dir string, a, b float64, progress func(float6
 
 // ArchiveWorld is Archive for everywhere. Of the day, only that time is kept.
 func ArchiveWorld(ctx context.Context, dir string, a, b float64, progress func(float64)) ([]Track, error) {
+	return archive(ctx, dir, worldFrom(a, b), a, b, progress)
+}
+
+func worldFrom(a, b float64) keep {
 	const step = 1800 // a little more, so that a second try with another time can do with it
-	from, to := math.Floor(a/step)*step, math.Ceil(b/step)*step
-	return archive(ctx, dir, keep{box: geo.World, world: true, from: from, to: to}, a, b, progress)
+	return keep{box: geo.World, world: true, from: math.Floor(a/step) * step, to: math.Ceil(b/step) * step}
 }
 
 // keep is what to keep of a day.
@@ -76,14 +79,11 @@ func (k keep) find(dir string, d time.Time) string {
 }
 
 func archive(ctx context.Context, dir string, k keep, a, b float64, progress func(float64)) ([]Track, error) {
-	var days []time.Time
-	for d := unix(a).UTC().Truncate(24 * time.Hour); float64(d.Unix()) <= b; d = d.Add(24 * time.Hour) {
-		days = append(days, d)
-	}
+	days := daysOf(a, b)
 	if len(days) > 2 {
 		return nil, errors.New("more than two days of flights were asked for")
 	}
-	merged := map[uint32]*Track{}
+	var all []Track
 	for i, d := range days {
 		tracks, err := day(ctx, filepath.Join(dir, "archive"), k, d, func(f float64) {
 			if progress != nil {
@@ -93,26 +93,33 @@ func archive(ctx context.Context, dir string, k keep, a, b float64, progress fun
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", d.Format(time.DateOnly), err)
 		}
-		for _, t := range tracks {
-			from, _ := slices.BinarySearchFunc(t.Points, a, func(p Point, t float64) int { return compare(p.T, t) })
-			to, _ := slices.BinarySearchFunc(t.Points, b, func(p Point, t float64) int { return compare(p.T, t) })
-			if to <= from {
-				continue
-			}
-			m := merged[t.Hex]
-			if m == nil {
-				m = &Track{Hex: t.Hex, Meta: t.Meta}
-				merged[t.Hex] = m
-			}
-			m.Points = append(m.Points, t.Points[from:to]...)
+		all = append(all, tracks...)
+	}
+	return within(all, a, b), nil
+}
+
+// within cuts tracks to a time, and joins those of one aircraft.
+func within(all []Track, a, b float64) []Track {
+	merged := map[uint32]*Track{}
+	for _, t := range all {
+		from, _ := slices.BinarySearchFunc(t.Points, a, func(p Point, t float64) int { return compare(p.T, t) })
+		to, _ := slices.BinarySearchFunc(t.Points, b, func(p Point, t float64) int { return compare(p.T, t) })
+		if to <= from {
+			continue
 		}
+		m := merged[t.Hex]
+		if m == nil {
+			m = &Track{Hex: t.Hex, Meta: t.Meta}
+			merged[t.Hex] = m
+		}
+		m.Points = append(m.Points, t.Points[from:to]...)
 	}
 	var out []Track
 	for _, t := range merged {
 		out = append(out, *t)
 	}
 	slices.SortFunc(out, func(a, b Track) int { return compare(float64(a.Hex), float64(b.Hex)) })
-	return out, nil
+	return out
 }
 
 func compare(a, b float64) int {
@@ -149,8 +156,11 @@ func day(ctx context.Context, dir string, k keep, d time.Time, progress func(flo
 	return tracks, nil
 }
 
-func tidy(dir string) {
-	names, _ := filepath.Glob(filepath.Join(dir, "*.flights"))
+func tidy(dir string) { keepNewest(dir, "*.flights", daysKept) }
+
+// keepNewest removes all but the last used files of a kind.
+func keepNewest(dir, kind string, n int) {
+	names, _ := filepath.Glob(filepath.Join(dir, kind))
 	used := func(n string) int64 {
 		if st, err := os.Stat(n); err == nil {
 			return st.ModTime().UnixNano()
@@ -158,7 +168,7 @@ func tidy(dir string) {
 		return 0
 	}
 	slices.SortFunc(names, func(a, b string) int { return compare(float64(used(b)), float64(used(a))) })
-	for _, n := range names[min(daysKept, len(names)):] {
+	for _, n := range names[min(n, len(names)):] {
 		os.Remove(n)
 	}
 }
@@ -169,16 +179,20 @@ type asset struct {
 	URL  string `json:"browser_download_url"`
 }
 
+// release is where the parts of a day's archive are listed. Tests have their own.
+var release = func(d time.Time, from string) string {
+	return fmt.Sprintf("https://api.github.com/repos/adsblol/globe_history_%d/releases/tags/v%s-planes-readsb-%s", d.Year(), d.Format("2006.01.02"), from)
+}
+
 // assets finds the parts that a day's archive was cut into.
 func assets(ctx context.Context, d time.Time) ([]asset, error) {
 	for _, from := range []string{"prod-0", "prod-0tmp", "staging-0"} {
-		url := fmt.Sprintf("https://api.github.com/repos/adsblol/globe_history_%d/releases/tags/v%s-planes-readsb-%s", d.Year(), d.Format("2006.01.02"), from)
-		res, err := get(ctx, url, 0)
+		res, err := get(ctx, release(d, from), 0)
 		if err != nil {
 			return nil, err
 		}
-		var release struct{ Assets []asset }
-		err = json.NewDecoder(res.Body).Decode(&release)
+		var listed struct{ Assets []asset }
+		err = json.NewDecoder(res.Body).Decode(&listed)
 		res.Body.Close()
 		if res.StatusCode == http.StatusNotFound {
 			continue
@@ -189,7 +203,7 @@ func assets(ctx context.Context, d time.Time) ([]asset, error) {
 		if err != nil {
 			return nil, err
 		}
-		parts := slices.DeleteFunc(release.Assets, func(a asset) bool { return !strings.Contains(a.Name, ".tar") })
+		parts := slices.DeleteFunc(listed.Assets, func(a asset) bool { return !strings.Contains(a.Name, ".tar") })
 		slices.SortFunc(parts, func(a, b asset) int { return strings.Compare(a.Name, b.Name) })
 		if len(parts) > 0 {
 			return parts, nil
@@ -343,8 +357,9 @@ const archiveWorkers = 4
 // traced is a track whose altitudes are still by pressure where up is NaN.
 type traced struct {
 	Track
-	off float64 // metres that GPS altitudes are above pressure ones, NaN if unknown
-	gps []bool  // for each point, whether its altitude is a GPS one
+	off  float64 // metres that GPS altitudes are above pressure ones, NaN if unknown
+	gps  []bool  // for each point, whether its altitude is a GPS one
+	both []above // some of its altitudes that are known both ways
 }
 
 // settle corrects pressure altitudes, which assume standard air, by what
@@ -489,6 +504,9 @@ func parseTrace(raw []byte, k keep) (traced, bool) {
 		if ok4 {
 			if alt = gps; ok1 {
 				offs = append(offs, (gps-press)*feet)
+				if len(offs)%16 == 1 && press*feet < maxAltitude {
+					t.both = append(t.both, above{float32(math.Mod(head.Timestamp+dt, 24*3600)), float32(lat), float32(lon), float32(press * feet), float32((gps - press) * feet)})
+				}
 			}
 		}
 		if alt*feet > maxAltitude {

@@ -58,6 +58,8 @@ type Guess struct {
 	Matches []Match
 	// Clock is how much later than stated the recording was made, in seconds.
 	Clock float64
+	// usual is what a hum and a tone had to reach to be recognized.
+	usual [2]float32
 }
 
 // Flights is how many aircraft it recognized. One lost for a while is matched in
@@ -79,6 +81,8 @@ type Answer struct {
 	Tried  int
 	// Slack is how far off the recording's time was allowed to be, in seconds.
 	Slack float64
+	// all are the guesses, Others and more, for Sharpen to choose from.
+	all []Guess
 }
 
 // Doubtful reports whether the answer is no better than chance would give: set
@@ -114,10 +118,11 @@ var ErrNothing = errors.New("no aircraft in the flight data matches this recordi
 type AirAt func(at geo.LatLon, t float64) *sound.Air
 
 type flight struct {
-	track flights.Track
-	path  *sound.Path
-	air   *sound.Air
-	tone  bool // to be looked for as a lone tone, not a hum
+	track  flights.Track
+	path   *sound.Path
+	air    *sound.Air
+	tone   bool // to be looked for as a lone tone, not a hum
+	either bool // whether it is looked for as the other too
 }
 
 // sheets are the recording's ridges for each kind of sound.
@@ -171,6 +176,12 @@ type buffers struct {
 // more slack than Sure, the first goes by the time stated, and is left out where a
 // long clip's aircraft settle time and place between them.
 func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+	return SolveRough(ctx, clip, slack, tracks, func(a Answer) (Answer, error) { return a, nil }, terrain, air, progress)
+}
+
+// SolveRough is Solve with tracks that are not exact. sharpen is to get better ones
+// of the aircraft that an answer is about, and pass the answer through Sharpen.
+func SolveRough(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, sharpen func(Answer) (Answer, error), terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
 	began := time.Now()
 	if progress == nil {
 		progress = func(float64) {}
@@ -181,6 +192,9 @@ func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights
 		share = 0.6
 	}
 	a, err := SolveWide(ctx, clip, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
+	if err == nil {
+		a, err = sharpen(a)
+	}
 	if err != nil && !errors.Is(err, ErrNothing) {
 		return a, err
 	}
@@ -188,11 +202,14 @@ func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights
 		return a, err
 	}
 	b, err := byGrid(ctx, clip, slack, tracks, terrain, air, func(f float64) { progress(share + (1-share)*f) })
+	if err == nil {
+		b, err = sharpen(b)
+	}
 	if err != nil && !errors.Is(err, ErrNothing) {
 		return b, err
 	}
-	all := append([]Guess{b.Guess}, b.Others...)
-	for _, g := range append([]Guess{a.Guess}, a.Others...) {
+	all := slices.Clone(b.all)
+	for _, g := range a.all {
 		// One straight flight fits as well at any clock, so the one stated is as
 		// good as what the search came upon.
 		if len(g.Matches) > 0 && g.Flights() == 1 && slack > Sure && slices.ContainsFunc(all, func(o Guess) bool {
@@ -218,7 +235,7 @@ func byGrid(ctx context.Context, clip sound.Clip, slack float64, tracks []flight
 	}
 	for _, t := range tracks {
 		for _, p := range sound.Paths(t.Points) {
-			s.flights = append(s.flights, newFlight(t, p, clip, air))
+			s.fly(t, p, clip, air)
 		}
 	}
 	// Hums first, tones after.
@@ -316,7 +333,7 @@ func conclude(guesses []Guess, a Answer) (Answer, error) {
 	if len(kept) == 0 {
 		return a, ErrNothing
 	}
-	a.Guess, a.Others = kept[0], kept[1:min(len(kept), 5)]
+	a.Guess, a.Others, a.all = kept[0], kept[1:min(len(kept), 5)], kept
 	return a, nil
 }
 
@@ -389,10 +406,27 @@ func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress fu
 	return out, len(jobs)
 }
 
+// fly adds a stretch of a flight to those looked for, as the kinds of sound that it
+// may have made.
+func (s *search) fly(t flights.Track, p *sound.Path, clip sound.Clip, air AirAt) {
+	f := newFlight(t, p, clip, air)
+	f.either = t.Meta.Kind() == flights.Fast
+	s.flights = append(s.flights, f)
+	if f.either {
+		f.tone = !f.tone
+		s.flights = append(s.flights, f)
+	}
+}
+
+// twins tells whether two are one flight, looked for as two kinds of sound.
+func twins(a, b *flight) bool {
+	return a.either && b.either && a.tone != b.tone && a.track.Hex == b.track.Hex && a.path.Start == b.path.Start
+}
+
 func newFlight(t flights.Track, p *sound.Path, clip sound.Clip, air AirAt) flight {
 	mid := min(max(clip.Start+clip.Duration()/2, p.Start), p.End())
 	pos, _ := p.At(mid)
-	return flight{t, p, air(p.Frame.LatLon(pos.X, pos.Y), mid), !t.Meta.Kind().Tonal()}
+	return flight{track: t, path: p, air: air(p.Frame.LatLon(pos.X, pos.Y), mid), tone: !t.Meta.Kind().Tonal()}
 }
 
 func cmp(a, b float64) int {
@@ -559,7 +593,7 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 		}
 		total += float64(top.score - s.detect(top.f)/2)
 		out = append(out, top)
-		left = slices.Delete(left, k, k+1)
+		left = slices.DeleteFunc(left, func(f *flight) bool { return f == top.f || twins(f, top.f) })
 		if !own {
 			r, own = sheets{r.hum.Clone(), r.tone.Clone()}, true
 		}
@@ -569,7 +603,7 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 		r.tone.Erase(b.heard, b.weight, band.Hz(top.pitch), band)
 	}
 	for _, f := range left {
-		if f.tone {
+		if f.tone || f.either {
 			continue // many jets only roar
 		}
 		if v, _, near := s.match(r, f, at, b); near < loud {
@@ -603,7 +637,7 @@ func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
 		at = s.climb(r, at, all, []float64{100, 50, 25, 10}, b)
 		total, all = s.judge(r, at, b)
 	}
-	g := Guess{Spot: at, Score: total}
+	g := Guess{Spot: at, Score: total, usual: [2]float32{s.detectHum, s.detectTone}}
 	for _, m := range all {
 		_, band := r.of(m.f)
 		g.Clear += float64(m.score - s.detect(m.f))

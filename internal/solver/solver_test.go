@@ -179,3 +179,14 @@ func TestDoubtful(t *testing.T) {
 		}
 	}
 }
+
+// Of a long recording, the part with an aircraft in it is found.
+func TestBusiest(t *testing.T) {
+	quiet := sound.Synthesize(nil, nil, 1.7e9, 1500, 3, 9)
+	pass := heardAt([]flights.Track{leg(1, 700, 0, 0, 55, 60)}, center)
+	copy(quiet.Samples[1100*quiet.Rate:], pass.Samples) // nearest at about 1160 s
+	from, ok, err := Busiest(context.Background(), quiet, 300, func(float64) {})
+	if err != nil || !ok || from > 1130 || from+300 < 1190 {
+		t.Errorf("begins at %.0f s, %v, %v", from, ok, err)
+	}
+}

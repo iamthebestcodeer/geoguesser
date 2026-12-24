@@ -45,6 +45,8 @@ type Round struct {
 	// Slack is how many seconds the clip's start may be off.
 	Slack float64
 	World bool // Tracks are from everywhere
+	// Exact gets better tracks of a few aircraft, where Tracks are rough ones.
+	Exact flights.Exact
 }
 
 // Source is where flights come from.

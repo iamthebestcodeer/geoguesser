@@ -59,7 +59,7 @@ func traffic(t *testing.T) *flights.Store {
 // told stands in for the solver, which has tests of its own: it says the round is
 // from spot, with a clock that much off, by the two aircraft that came nearest.
 func told(spot geo.LatLon, clock float64) finder {
-	return func(_ context.Context, r game.Round, _ places, progress func(float64)) (solver.Answer, error) {
+	return func(_ context.Context, r game.Round, _ places, progress func(float64)) (solver.Answer, []flights.Track, error) {
 		progress(0.5)
 		near := map[uint32]float64{}
 		for _, t := range r.Tracks {
@@ -76,7 +76,7 @@ func told(spot geo.LatLon, clock float64) finder {
 		for _, t := range by[:2] {
 			g.Matches = append(g.Matches, solver.Match{Hex: t.Hex, Name: t.Name(), Pitch: 80, Score: 40, Near: near[t.Hex]})
 		}
-		return solver.Answer{Guess: g, Slack: r.Slack}, nil
+		return solver.Answer{Guess: g, Slack: r.Slack}, nil, nil
 	}
 }
 
@@ -134,7 +134,7 @@ func TestRound(t *testing.T) {
 	}
 	a := newApp(store)
 	a.terrain = terrain
-	a.find = func(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, error) {
+	a.find = func(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, []flights.Track, error) {
 		return told(r.Spot, 0)(ctx, r, sky, progress)
 	}
 	if data := os.Getenv("SHOTS"); data != "" {
@@ -360,8 +360,8 @@ func TestRecordNothing(t *testing.T) {
 	noise := sound.Synthesize(nil, nil, begin, 150, 3, 5)
 	a.backend = audiocapture.NewSliceBackend(audiocapture.Format{SampleRate: noise.Rate, Channels: 1}, noise.Samples)
 	a.wall = func() time.Time { return time.UnixMilli(int64(begin*1000) + 100) }
-	a.find = func(context.Context, game.Round, places, func(float64)) (solver.Answer, error) {
-		return solver.Answer{}, solver.ErrNothing
+	a.find = func(context.Context, game.Round, places, func(float64)) (solver.Answer, []flights.Track, error) {
+		return solver.Answer{}, nil, solver.ErrNothing
 	}
 	tt := start(t, a)
 	if err := tt.Click("Record here"); err != nil {

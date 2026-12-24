@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/audio"
 
+	"geoguesser/internal/flights"
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
@@ -76,7 +77,7 @@ func TestOpenRecording(t *testing.T) {
 	}
 	waitFor(t, tt, "the question when", func() bool { return a.opened.Peek() != "" })
 	var asked game.Round
-	a.find = func(ctx context.Context, q game.Round, sky places, progress func(float64)) (solver.Answer, error) {
+	a.find = func(ctx context.Context, q game.Round, sky places, progress func(float64)) (solver.Answer, []flights.Track, error) {
 		asked = q
 		return told(r.Spot, at-q.Clip.Start)(ctx, q, sky, progress)
 	}
@@ -110,8 +111,8 @@ func TestRivalsShown(t *testing.T) {
 	place := func(lat, lon, score float64) solver.Guess {
 		return solver.Guess{Spot: geo.LatLon{Lat: lat, Lon: lon}, Score: score, Clear: 40, Matches: []solver.Match{{Hex: 1, Name: "N1"}, {Hex: 2, Name: "N2"}}}
 	}
-	a.find = func(context.Context, game.Round, places, func(float64)) (solver.Answer, error) {
-		return solver.Answer{Guess: place(40.6, -74.3, 80), Others: []solver.Guess{place(40.9, -73.9, 76), place(41, -74, 74), place(41.1, -74, 72), place(40.2, -74.5, 71)}, Slack: 120}, nil
+	a.find = func(context.Context, game.Round, places, func(float64)) (solver.Answer, []flights.Track, error) {
+		return solver.Answer{Guess: place(40.6, -74.3, 80), Others: []solver.Guess{place(40.9, -73.9, 76), place(41, -74, 74), place(41.1, -74, 72), place(40.2, -74.5, 71)}, Slack: 120}, nil, nil
 	}
 	r := testRound(store, float64(time.Now().Unix())-100)
 	r.Known = false
@@ -156,10 +157,10 @@ func TestWeakShown(t *testing.T) {
 	tt := start(t, a)
 	r := testRound(store, float64(time.Now().Unix())-100)
 	r.Known, r.Slack = false, 120
-	a.find = func(ctx context.Context, q game.Round, sky places, progress func(float64)) (solver.Answer, error) {
-		ans, err := told(r.Spot, 0)(ctx, q, sky, progress)
+	a.find = func(ctx context.Context, q game.Round, sky places, progress func(float64)) (solver.Answer, []flights.Track, error) {
+		ans, tracks, err := told(r.Spot, 0)(ctx, q, sky, progress)
 		ans.Matches, ans.Clear = ans.Matches[:1], 5
-		return ans, err
+		return ans, tracks, err
 	}
 	go a.open(r)
 	waitFor(t, tt, "the solver", func() bool { return a.solving.Peek() == 1 })
@@ -193,6 +194,12 @@ func TestLongFileAsks(t *testing.T) {
 	a.clip = sound.Clip{Rate: 10, Samples: make([]float32, 6000*10)}
 	a.when.Set(time.Now())
 	a.opened.Set("long.wav")
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("Listen from minute"); ok || !tt.HasText("Only an hour is searched") {
+		t.Errorf("the clearest hour is not the first choice: %q", tt.Texts())
+	}
+	a.hour.Set(chosenHour)
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find("Listen from minute"); !ok {
