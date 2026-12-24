@@ -32,13 +32,13 @@ its files. Flights, terrain and map tiles are kept in
   looks for you. Choose the microphone beside it. It works indoors:
   put the microphone by a window, keep the room quiet, and let it run. The
   computer is kept awake meanwhile, but closing the lid may end the recording.
-- **Open recording** takes a sound or video file, up to its first hour, and asks
-  when you think it was made and how sure you are: to 10 seconds, to half an
-  hour, or only of the day. The app then works out the exact time along with the
-  place. Dropping a file on the window does the same. With `ffmpeg` installed it
-  reads nearly any kind. Look around New York and New Jersey, or anywhere in the
-  world, for which the time has to be known to half an hour. Only locate
-  recordings you have the right to: it can place somebody by a video.
+- **Open recording** takes a sound or video file and asks when you think it was made
+  and how sure you are: to 10 seconds, to half an hour, or only of the day. Of a
+  longer file you choose the hour to search. The app then works out the exact time
+  along with the place. Dropping a file on the window does the same. With `ffmpeg`
+  installed it reads nearly any kind. Look around New York and New Jersey, or
+  anywhere in the world, for which the time has to be known to half an hour. Only
+  locate recordings you have the right to: it can place somebody by a video.
 
 Once you mark where it was, it lists what passed by and whether the recording
 picked it up. When several places fit about as well, all of them are shown, with

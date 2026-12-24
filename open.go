@@ -31,7 +31,10 @@ import (
 // by lies far below.
 const openRate = 8000
 
-// openAudio reads a sound or video file, up to the longest that is searched.
+// maxOpen is how much of a file is read. Of that, maxRecord is searched.
+const maxOpen = 4 * time.Hour
+
+// openAudio reads a sound or video file, up to maxOpen.
 // FFmpeg reads the most kinds; without it, what MyGo can.
 func openAudio(ctx context.Context, name string) (sound.Clip, error) {
 	c := sound.Clip{Rate: openRate}
@@ -41,7 +44,7 @@ func openAudio(ctx context.Context, name string) (sound.Clip, error) {
 		}
 	} else {
 		cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error", "-i", "file:"+name, "-map", "0:a:0", "-ac", "1",
-			"-ar", strconv.Itoa(openRate), "-t", strconv.Itoa(int(maxRecord.Seconds())), "-f", "f32le", "-")
+			"-ar", strconv.Itoa(openRate), "-t", strconv.Itoa(int(maxOpen.Seconds())), "-f", "f32le", "-")
 		var out, trouble bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &trouble
 		if err := cmd.Run(); err != nil && out.Len() == 0 {
@@ -76,7 +79,7 @@ func decode(name string) (sound.Clip, error) {
 	n := d.Channels()
 	c := sound.Clip{Rate: d.SampleRate()}
 	buf := make([]float32, n*(1<<14))
-	for len(c.Samples) < int(maxRecord.Seconds())*c.Rate {
+	for len(c.Samples) < int(maxOpen.Seconds())*c.Rate {
 		k, err := d.Read(buf)
 		for i := 0; i+n <= k; i += n {
 			var sum float32
@@ -197,6 +200,7 @@ func (a *app) load(name string) {
 		}
 		a.message.Set("")
 		a.clip, a.from = clip, from
+		a.begin.Set(0)
 		a.when.Set(at)
 		a.seconds.Set(float64(at.Second()))
 		a.opened.Set(filepath.Base(name))
@@ -207,6 +211,16 @@ func (a *app) load(name string) {
 func (a *app) stated() time.Time {
 	t := a.when.Peek()
 	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), int(a.seconds.Peek()), 0, t.Location())
+}
+
+// excerpt is what is searched of a clip: from that many seconds into it, as far as
+// maxRecord.
+func excerpt(c sound.Clip, from float64) sound.Clip {
+	last := max(0, len(c.Samples)-int(minRecord.Seconds())*c.Rate)
+	i := min(max(0, int(from*float64(c.Rate))), last)
+	c.Samples = c.Samples[i:min(len(c.Samples), i+int(maxRecord.Seconds())*c.Rate)]
+	c.Start += float64(i) / float64(c.Rate)
+	return c
 }
 
 // search looks for where the opened recording was made, around the time stated.
@@ -223,6 +237,7 @@ func (a *app) search() {
 		at = time.Date(at.Year(), at.Month(), at.Day(), 12, 0, 0, 0, at.Location())
 	}
 	clip.Start = float64(at.Unix())
+	clip = excerpt(clip, a.begin.Peek()*60)
 	a.opened.Set("")
 	a.clip = sound.Clip{}
 	a.clear()

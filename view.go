@@ -146,6 +146,13 @@ func (a *app) askWhen() {
 		ui.NumberInput(a.seconds, 0, 59, 1).Label("Seconds").Style(s.Width(110))
 		ui.Text("s").Style(body)
 	})
+	if whole := a.clip.Duration(); whole > maxRecord.Seconds() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text("Listen from minute").Style(strong)
+			ui.NumberInput(a.begin, 0, math.Floor((whole-minRecord.Seconds())/60), 1).Label("Listen from minute").Style(s.Width(120))
+		})
+		ui.Text("Only an hour is searched at a time. Choose one with aircraft in it. The time above is still when the whole file began.").Style(body)
+	}
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.Text("Right").Style(strong)
 		var ways []string

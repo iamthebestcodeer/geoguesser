@@ -65,6 +65,7 @@ type app struct {
 	opened  *ui.Signal[string]    // the file whose time is being asked for; empty if none
 	when    *ui.Signal[time.Time] // when it is thought to have been recorded
 	seconds *ui.Signal[float64]   // of that time
+	begin   *ui.Signal[float64]   // minutes into the file that the search starts at
 	how     *ui.Signal[string]    // how sure of it: a name in sureness
 	where   *ui.Signal[string]    // where to look: nearHere or anywhere
 
@@ -133,6 +134,7 @@ func newApp(store *flights.Store) *app {
 		opened:  ui.NewSignal(""),
 		when:    ui.NewSignal(time.Time{}),
 		seconds: ui.NewSignal(0.0),
+		begin:   ui.NewSignal(0.0),
 		how:     ui.NewSignal(sureness[1].name),
 		where:   ui.NewSignal(nearHere),
 	}

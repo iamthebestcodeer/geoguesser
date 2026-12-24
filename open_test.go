@@ -15,6 +15,7 @@ import (
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
+	"geoguesser/internal/sound"
 )
 
 func TestMadeAt(t *testing.T) {
@@ -169,4 +170,33 @@ func TestWeakShown(t *testing.T) {
 		}
 	}
 	shoot(t, tt, "weak")
+}
+
+// Of a long file, the hour chosen is searched, at its own time.
+func TestExcerpt(t *testing.T) {
+	c := sound.Clip{Rate: 10, Start: 1000, Samples: make([]float32, 6000*10)}
+	c.Samples[4500*10] = 1
+	if e := excerpt(c, 4500); e.Start != 5500 || e.Duration() != 1500 || e.Samples[0] != 1 {
+		t.Errorf("from the middle: start %f, %.0f s", e.Start, e.Duration())
+	}
+	if e := excerpt(c, 0); e.Start != 1000 || e.Duration() != maxRecord.Seconds() {
+		t.Errorf("from the start: start %f, %.0f s", e.Start, e.Duration())
+	}
+	if e := excerpt(c, 9000); e.Duration() != minRecord.Seconds() {
+		t.Errorf("past the end: %.0f s", e.Duration())
+	}
+}
+
+func TestLongFileAsks(t *testing.T) {
+	a := newApp(traffic(t))
+	tt := start(t, a)
+	a.clip = sound.Clip{Rate: 10, Samples: make([]float32, 6000*10)}
+	a.when.Set(time.Now())
+	a.opened.Set("long.wav")
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("Listen from minute"); !ok {
+		t.Errorf("not asked for the hour: %q", tt.Texts())
+	}
+	shoot(t, tt, "long")
 }
