@@ -1,5 +1,19 @@
 {
   "name": "Geoguesser",
+  "identifier": "io.github.iamthebestcodeer.geoguesser",
   "version": "0.1.0",
-  "out": "build"
+  "out": "build",
+  "icon": "assets/icon.png",
+  "macos": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "Geoguesser listens for passing aircraft to find where you are."
+    }
+  },
+  "linux": {
+    "maintainer": "iamthebestcodeer <iamthebestcodeer@users.noreply.github.com>",
+    "comment": "Finds where a recording was made from the aircraft heard in it",
+    "webview": false,
+    "formats": ["deb"],
+    "depends": ["pulseaudio-utils", "ffmpeg"]
+  }
 }

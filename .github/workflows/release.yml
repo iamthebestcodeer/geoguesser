@@ -1,0 +1,71 @@
+name: Release
+
+# A tag such as v0.1.0 publishes a release with the installers. A run by hand
+# only builds them, and keeps them with the run.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64" }
+          - { name: macOS, os: macos-latest, platform: "darwin/universal" }
+          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check that the tag is the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version mygo.json)"
+      - name: Install NSIS, for the Windows installers
+        if: matrix.name == 'Windows'
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build
+        run: go tool mygo build -platform "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            build/*/*-setup-*.exe
+            build/*/*.dmg
+            build/*/*.deb
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" $(find files -type f) --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Geoguesser $GITHUB_REF_NAME" --notes "$(cat <<'NOTES'
+          - **Windows:** the `setup` `.exe` (`amd64` for most PCs).
+          - **macOS:** the `.dmg`, for Intel and Apple chips.
+          - **Debian and Ubuntu:** the `.deb` (`amd64` for most PCs).
+
+          These builds are not signed. Windows: choose "More info", then "Run anyway". macOS: after it is blocked, allow it under System Settings, Privacy & Security.
+
+          Opening most sound and video files needs [FFmpeg](https://ffmpeg.org).
+          NOTES
+          )"

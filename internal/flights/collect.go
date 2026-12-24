@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"geoguesser/internal/geo"
@@ -79,7 +78,7 @@ func Collect(ctx context.Context, s *Store, report func(Status)) error {
 		case <-time.After(wait):
 		}
 		if !locked {
-			if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			if !tryLock(lock) {
 				report(Status{At: time.Now(), Err: s.Refresh(time.Now()), Reading: true})
 				wait = pollEvery
 				continue

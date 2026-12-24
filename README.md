@@ -10,6 +10,12 @@ from [colsto's video](https://www.youtube.com/watch?v=UytYrhYLOKI).
 Its rounds are around New York City, New Jersey, the lower Hudson Valley and Long
 Island. A recording of your own can be from anywhere.
 
+## Download
+
+Installers for Windows, macOS and Debian or Ubuntu are on the
+[releases page](https://github.com/iamthebestcodeer/geoguesser/releases). They are
+not signed, so Windows and macOS warn before the first start.
+
 ## Run
 
 Needs Go 1.27.3 or later. The window is native, made with
