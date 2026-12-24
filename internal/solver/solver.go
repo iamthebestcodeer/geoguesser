@@ -259,7 +259,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 		if rec.exact != nil {
 			tracks = rec.exact
 		}
-		out = rec.clockAlternatives(out, tracks, terrain, air)
+		out = rec.passAlternatives(out, tracks, terrain, air)
 		if sharpen == nil {
 			out = rec.gapAlternatives(ctx, out, tracks, terrain, air)
 		}

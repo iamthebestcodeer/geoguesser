@@ -81,7 +81,7 @@ func TestClockAlternatives(t *testing.T) {
 	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
 	total, all := s.judge(rec.fine, center, &b)
 	a := Answer{Guess: s.guess(rec.fine, center, total, all, &b), Slack: 6}
-	result := rec.clockAlternatives(a, tracks, terrain, still)
+	result := rec.passAlternatives(a, tracks, terrain, still)
 	if result.Spot != center || len(result.Rivals()) != 2 {
 		t.Fatalf("expected two supported clock alternatives: %+v", result)
 	}
@@ -92,7 +92,27 @@ func TestClockAlternatives(t *testing.T) {
 		}
 	}
 	a.Slack = 1
-	if len(rec.clockAlternatives(a, tracks, terrain, still).Others) > 0 {
+	if len(rec.passAlternatives(a, tracks, terrain, still).Others) > 0 {
 		t.Fatal("added alternatives with a known clock")
+	}
+}
+
+func TestOverheadAlternativeWithoutMirrorPeak(t *testing.T) {
+	track := leg(1, 0, 0, 0, 90, 60)
+	for i := range track.Points {
+		track.Points[i].Alt = 4000
+	}
+	rec := Recording{Clip: heardAt([]flights.Track{track}, center)}
+	rec.measure()
+	terrain := geo.FlatTerrain()
+	s := search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain, detectHum: leastDetect, detectTone: leastDetect}
+	s.fly(track, sound.Paths(track.Points)[0], rec.Clip, still)
+	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	at := geo.NewFrame(center).LatLon(300, 0)
+	total, all := s.judge(rec.fine, at, &b)
+	a := Answer{Guess: s.guess(rec.fine, at, total, all, &b)}
+	got := rec.passAlternatives(a, []flights.Track{track}, terrain, still)
+	if got.Spot != at || len(got.Rivals()) != 1 || geo.Distance(got.Others[0].Spot, center) > 1 || got.Others[0].Clock != 0 {
+		t.Fatalf("unexpected overhead alternative %+v", got)
 	}
 }

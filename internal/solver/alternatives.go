@@ -83,11 +83,12 @@ func (a Answer) comparePasses() (Answer, error) {
 	return conclude(a.all, a)
 }
 
-// A single straight pass cannot separate clock error from displacement
+// A high pass may fit directly below the aircraft, even if a second
+// peak is missing. A single pass also cannot separate clock error from displacement
 // along the track. Sample the centres of the two outer thirds of the
 // clock interval, reserving the centre and existing rivals first.
-func (rec *Recording) clockAlternatives(a Answer, tracks []flights.Track, terrain *geo.Terrain, air AirAt) Answer {
-	if a.Clock != 0 || a.Slack <= unsure || a.Slack > Sure || len(a.Matches) != 1 || a.Clear < Weak || len(a.Rivals()) == 4 {
+func (rec *Recording) passAlternatives(a Answer, tracks []flights.Track, terrain *geo.Terrain, air AirAt) Answer {
+	if a.Clock != 0 || a.Slack > Sure || len(a.Matches) != 1 || a.Clear < Weak || len(a.Rivals()) == 4 {
 		return a
 	}
 	r := rec.fine
@@ -122,15 +123,13 @@ func (rec *Recording) clockAlternatives(a Answer, tracks []flights.Track, terrai
 	if path == nil {
 		return a
 	}
-	base, _ := path.At(when)
+	base, v := path.At(when)
 	frame := geo.NewFrame(a.Spot)
 	rivals := a.Rivals()
 	var extra []Guess
-	for _, clock := range []float64{-2 * a.Slack / 3, 2 * a.Slack / 3} {
-		pos, _ := path.At(when + clock)
-		at := frame.LatLon(pos.X-base.X, pos.Y-base.Y)
-		if geo.Distance(at, a.Spot) < apart/2 || slices.ContainsFunc(rivals, func(g Guess) bool { return geo.Distance(at, g.Spot) < apart/2 }) {
-			continue
+	test := func(at geo.LatLon, clock, spacing float64) {
+		if !geo.Region.Contains(at) || geo.Distance(at, a.Spot) < spacing || slices.ContainsFunc(rivals, func(g Guess) bool { return geo.Distance(at, g.Spot) < spacing }) {
+			return
 		}
 		c := s.at(clock)
 		above := air(at, c.start)
@@ -139,11 +138,30 @@ func (rec *Recording) clockAlternatives(a Answer, tracks []flights.Track, terrai
 		}
 		score, all := c.judge(r, at, &b)
 		if score <= rivalFraction*a.Score || len(all) != 1 || all[0].f.track.Hex != a.Matches[0].Hex {
-			continue
+			return
 		}
 		g := c.guess(r, at, min(score, a.Score), all, &b)
 		g.Clock = clock
 		extra = append(extra, g)
+	}
+	// Near the path the side is poorly constrained. Project onto the
+	// tangent, keeping the position along the path fixed.
+	x, y := path.Frame.XY(a.Spot)
+	speed := math.Hypot(v.X, v.Y)
+	if speed > 0 {
+		cross := ((x-base.X)*v.Y - (y-base.Y)*v.X) / speed
+		if math.Abs(cross) < closest/2 {
+			// The ground track gives a specific line to test. Separate it
+			// from existing guesses by at least one second of travel.
+			test(frame.LatLon(-cross*v.Y/speed, cross*v.X/speed), 0, max(speed, coarseGrid/2))
+		}
+	}
+	if a.Slack > unsure {
+		for _, fraction := range []float64{-2. / 3, 2. / 3} {
+			clock := fraction * a.Slack
+			pos, _ := path.At(when + clock)
+			test(frame.LatLon(pos.X-base.X, pos.Y-base.Y), clock, apart/2)
+		}
 	}
 	if len(extra) == 0 {
 		return a
