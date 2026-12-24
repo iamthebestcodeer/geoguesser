@@ -203,11 +203,12 @@ type buffers struct {
 // more slack than Sure, the first goes by the time stated, and is left out where a
 // long clip's aircraft settle time and place between them.
 func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
-	return (&Recording{Clip: clip}).SolveRough(ctx, slack, tracks, func(a Answer) (Answer, error) { return a, nil }, terrain, air, progress)
+	return (&Recording{Clip: clip}).SolveRough(ctx, slack, tracks, nil, terrain, air, progress)
 }
 
 // SolveRough is Solve with tracks that are not exact. sharpen is to get better ones
 // of the aircraft that an answer is about, and pass the answer through Sharpen.
+// Use nil when the tracks are already exact.
 func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []flights.Track, sharpen func(Answer) (Answer, error), terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
 	rec.exact = nil
 	clip := rec.Clip
@@ -221,7 +222,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 		share = 0.6
 	}
 	a, err := rec.SolveWide(ctx, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
-	if err == nil {
+	if err == nil && sharpen != nil {
 		a, err = sharpen(a)
 	}
 	if err != nil && !errors.Is(err, ErrNothing) {
@@ -230,8 +231,8 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	if slack > Sure && (slack > stated || err == nil && clip.Duration() > short && a.Flights() > 1 && !a.Tied()) {
 		return a, err
 	}
-	b, err := rec.byGrid(ctx, slack, tracks, terrain, air, func(f float64) { progress(share + (1-share)*f) })
-	if err == nil {
+	b, err := rec.byGrid(ctx, slack, tracks, sharpen != nil, terrain, air, func(f float64) { progress(share + (1-share)*f) })
+	if err == nil && sharpen != nil {
 		b, err = sharpen(b)
 	}
 	if err != nil && !errors.Is(err, ErrNothing) {
@@ -264,7 +265,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 }
 
 // byGrid tries a grid of spots around every flight.
-func (rec *Recording) byGrid(ctx context.Context, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+func (rec *Recording) byGrid(ctx context.Context, slack float64, tracks []flights.Track, rough bool, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
 	clip := rec.Clip
 	began := time.Now()
 	rec.measure()
@@ -339,13 +340,38 @@ func (rec *Recording) byGrid(ctx context.Context, slack float64, tracks []flight
 
 	// Then the promising ones closely, against every flight at once.
 	fine := rec.fine
+	// A coarse match can vanish on sharp ridges. Check every lead before
+	// climbing. With rough tracks a weak lead can become strong after
+	// sharpening, so retain the whole set. Likewise for long recordings
+	// which may be placed by several individually faint aircraft.
+	var leads []found
+	var threshold float32
+	if !rough && float64(s.frames)*sound.FrameHop <= 2*passReach && len(picked) > timed {
+		leads = make([]found, len(picked))
+		ranked := make([]float32, len(picked))
+		sound.Parallel(len(picked), func(w, i int) {
+			if ctx.Err() != nil {
+				return
+			}
+			leads[i] = s.leadAt(fine, picked[i].at, &bufs[w])
+			ranked[i] = leads[i].score
+		})
+		slices.Sort(ranked)
+		// Keep at least as many as can get clock refinement, plus every
+		// match with at least half the leading amplitude.
+		threshold = min(ranked[len(ranked)-timed], ranked[len(ranked)-1]/2)
+	}
 	guesses := make([]Guess, len(picked))
 	var done atomic.Int64
 	sound.Parallel(len(picked), func(w, i int) {
 		if ctx.Err() != nil {
 			return
 		}
-		guesses[i] = s.refine(fine, picked[i].at, &bufs[w])
+		if leads == nil {
+			guesses[i] = s.refine(fine, picked[i].at, &bufs[w])
+		} else if leads[i].score >= threshold {
+			guesses[i] = s.refineLead(fine, picked[i].at, leads[i], &bufs[w])
+		}
 		progress(0.8 + 0.2*float64(done.Add(1))/float64(len(picked)))
 	})
 	if ctx.Err() != nil {
@@ -392,7 +418,7 @@ type lead struct {
 	spot
 }
 
-// scan tries every spot on a coarse grid around each flight, and returns the best
+// scan samples a grid around each flight and returns the best
 // of each and how many it tried. It also sets what counts as recognizing one.
 func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress func(float64)) ([]lead, int) {
 	type job struct {
@@ -405,33 +431,84 @@ func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress fu
 		s.grid(f, func(x, y float64) { jobs = append(jobs, job{f, x, y}) })
 	}
 	scores := make([]float32, len(jobs))
-	var done atomic.Int64
-	sound.Parallel(len(jobs), func(w, i int) {
-		if ctx.Err() != nil {
-			return
+	// Measure the background on a uniform lattice. Fill in nearby
+	// positions around good fits before selecting any local maxima.
+	type key struct {
+		f    *flight
+		x, y int
+	}
+	var initial, follow []int
+	coarse := map[key]int{}
+	index := func(j job) key {
+		grid := coarseGrid
+		if j.f.tone {
+			grid = toneGrid
 		}
-		j := jobs[i]
-		scores[i], _, _ = s.match(r, j.f, j.f.path.Frame.LatLon(j.x, j.y), &bufs[w])
-		if n := done.Add(1); n%512 == 0 {
-			progress(float64(n) / float64(len(jobs)))
+		return key{j.f, int(j.x / grid), int(j.y / grid)}
+	}
+	for i, j := range jobs {
+		k := index(j)
+		if k.x%2 == 0 && k.y%2 == 0 {
+			initial = append(initial, i)
+			coarse[k] = i
 		}
-	})
+	}
+	run := func(ids []int, start float64) {
+		const batch = 32
+		var done atomic.Int64
+		sound.Parallel((len(ids)+batch-1)/batch, func(w, n int) {
+			if ctx.Err() != nil {
+				return
+			}
+			for _, i := range ids[n*batch : min(len(ids), (n+1)*batch)] {
+				j := jobs[i]
+				scores[i], _, _ = s.match(r, j.f, j.f.path.Frame.LatLon(j.x, j.y), &bufs[w])
+			}
+			if n := done.Add(batch); n%512 == 0 {
+				progress(start + 0.5*float64(n)/float64(max(len(ids), int(n))))
+			}
+		})
+	}
+	run(initial, 0)
+	if ctx.Err() != nil {
+		return nil, 0
+	}
+	progress(0.5)
 	usual := func(tone bool) float32 {
 		var all []float32
-		for i, v := range scores {
+		for _, i := range initial {
 			if jobs[i].f.tone == tone {
-				all = append(all, v)
+				all = append(all, scores[i])
 			}
 		}
-		slices.Sort(all)
 		if len(all) == 0 {
 			return leastDetect
 		}
+		slices.Sort(all)
 		return max(leastDetect, all[len(all)*9/10])
 	}
-	// Nearly every spot tried is wrong, so what most of them reach is what
-	// this clip gives for nothing.
 	s.detectHum, s.detectTone = usual(false), usual(true)
+	for i, j := range jobs {
+		k := index(j)
+		if k.x%2 == 0 && k.y%2 == 0 {
+			continue
+		}
+		best := float32(-1)
+		for x := k.x &^ 1; x <= k.x+1; x += 2 {
+			for y := k.y &^ 1; y <= k.y+1; y += 2 {
+				if id, ok := coarse[key{j.f, x, y}]; ok {
+					best = max(best, scores[id])
+				}
+			}
+		}
+		// Include isolated boundary cells and allow a noise standard deviation
+		// for a signal falling between samples.
+		if best < 0 || best >= s.detect(j.f)-1 {
+			follow = append(follow, i)
+		}
+	}
+	run(follow, 0.5)
+	progress(1)
 	var out []lead
 	for i := 0; i < len(jobs); {
 		var near []spot
@@ -445,7 +522,7 @@ func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress fu
 			out = append(out, lead{f, o})
 		}
 	}
-	return out, len(jobs)
+	return out, len(initial) + len(follow)
 }
 
 // fly adds a stretch of a flight to those looked for, as the kinds of sound that it
@@ -682,7 +759,7 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 	return total, out
 }
 
-func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
+func (s *search) leadAt(r sheets, at geo.LatLon, b *buffers) found {
 	// The first climb only uses one flight. Avoid erasing its harmonics
 	// and finding secondary flights until the listener has been placed.
 	var top, fallback found
@@ -699,6 +776,14 @@ func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
 	if top.f == nil {
 		top = fallback
 	}
+	return top
+}
+
+func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
+	return s.refineLead(r, at, s.leadAt(r, at, b), b)
+}
+
+func (s *search) refineLead(r sheets, at geo.LatLon, top found, b *buffers) Guess {
 	if top.f == nil {
 		return Guess{Spot: at}
 	}

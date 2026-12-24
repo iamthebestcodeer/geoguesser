@@ -53,6 +53,9 @@ func find(ctx context.Context, r game.Round, sky places, progress func(float64))
 		return rec.Sharpen(ctx, a, better, sky.terrain, sky.air, func(float64) {})
 	}
 	if !r.World {
+		if r.Exact == nil {
+			sharpen = nil
+		}
 		a, err = rec.SolveRough(ctx, r.Slack, r.Tracks, sharpen, sky.terrain, sky.air, progress)
 		return a, better, err
 	}

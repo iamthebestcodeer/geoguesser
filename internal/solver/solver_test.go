@@ -310,3 +310,24 @@ func TestGridVisitsEachDiscInOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestScanBetweenGridSamples(t *testing.T) {
+	// The listener is halfway between initial samples on both axes.
+	track := leg(1, 0, 0, 0, 55, 60)
+	path := sound.Paths(track.Points)[0]
+	at := path.Frame.LatLon(-coarseGrid, coarseGrid)
+	rec := Recording{Clip: heardAt([]flights.Track{track}, at)}
+	rec.measure()
+	s := search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: geo.FlatTerrain()}
+	s.fly(track, path, rec.Clip, still)
+	bufs := make([]buffers, sound.Workers())
+	for i := range bufs {
+		bufs[i] = buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	}
+	all := 0
+	s.grid(&s.flights[0], func(x, y float64) { all++ })
+	leads, tried := s.scan(context.Background(), rec.coarse, bufs, func(float64) {})
+	if tried >= all || !slices.ContainsFunc(leads, func(l lead) bool { return geo.Distance(l.at, at) < coarseGrid*1.5 }) {
+		t.Fatalf("tried %d of %d, leads %v", tried, all, leads)
+	}
+}
