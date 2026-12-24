@@ -202,8 +202,8 @@ normally starts with rough tracks unless it already has that day.
 
 | Historical weather, ±5 s | Right aircraft first | First ≤100 m | First ≤500 m | First ≤1 km | Any ≤100 m | Any ≤500 m | Any ≤1 km |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Geoguesser 0749a12, full tracks | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
-| Geoguesser 0749a12, rough tracks first | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
+| Geoguesser c3c2a67, full tracks | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
+| Geoguesser c3c2a67, rough tracks first | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
 | Geoguesser 32ccff4, rough tracks first | 14 | 6 | 14 | 14 | 11 | 15 | 16 |
 | [Dopplergeist e61260e, published](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/LIVERMORE.md) | 14 | 3 | 9 | 12 | 14 | 15 | 16 |
 
@@ -230,11 +230,35 @@ out of 22. Across the five guesses those counts went from 8 to 10,
 appeared somewhere in 18 lists, up from 17. These counts include lower
 confidence alternatives.
 
-Clock sensitivity remains a limitation. Moving the 17 timestamps three
-seconds early reduced first guesses within 1 km from 11 on the old
-rough-first solver to 9 on the new one. Both had 15 lists within 1 km.
-Three seconds late, both got 11 first and list coverage rose from 15 to
-16. With either shift the new solver had no first guesses within 100 m.
+#### Clock uncertainty
+
+The desktop keeps milliseconds when a file supplies them. A single straight
+pass can sound nearly identical a few seconds later at a different point
+along the track. When strong propeller matches are within one score unit,
+the solver fits position and clock together for each one. A new location
+must improve the flight score by more than one unit, retain support across
+the clip and beat the original guess when checked against all traffic.
+The search stays within the requested uncertainty. This cannot establish
+the true recorder offset for every pass.
+
+First guesses within 1 km on the same 17 recordings, rough tracks first:
+
+| Stated time | Allowed error | 0749a12 | c3c2a67 |
+|---|---:|---:|---:|
+| Published | ±5 s | 15 | 15 |
+| 3 s early | ±5 s | 9 | 12 |
+| 3 s late | ±5 s | 11 | 12 |
+| Published | ±10 s | 13 | 13 |
+| 4.5 s early | ±10 s | 9 | 10 |
+| 4.5 s late | ±10 s | 9 | 10 |
+
+Within 100 m, first guesses went from zero to two at three seconds early
+and from zero to one at three seconds late. At ±10 s, the desktop's
+tightest setting, some individual misses grew. For example, one early
+first guess moved from 414 to 914 m off. The other five public days
+retained their aggregate accuracy at their published timestamps.
+
+#### Earlier improvements
 
 At 32ccff4, compared with 501bead, the number of recordings with a listed place
 within 100 m rose from **9 to 15** on full tracks, **8 to 11** with rough
@@ -279,6 +303,24 @@ unseen recordings.
 
 #### Desktop speed
 
+With the public archive cached, the 18-clip rough-first command went
+from 9.53 s at 0749a12 to **6.81 s** at c3c2a67 (1.40×, 29% less elapsed
+time). Three alternating runs took 9.54, 9.30 and 9.53 s before and
+6.69, 6.81 and 7.00 s after. The printed guesses at the published times
+were identical. Regional lookups now keep a filtered half hour alongside
+the original compressed file. The cache checks the bounds and both file
+checksums before use. It keeps up to 96 extra files, each smaller than
+its source. The desktop also analyzes clips up to five minutes long
+while waiting for weather and traffic. The CLI timings exclude that UI
+optimization.
+
+For a separate network check, a single R01 CLI run with an empty traffic
+cache took 11.08 s before overlapping folder discovery with traffic
+retrieval and 8.01 s after. Two repeats after that took 0.37 and 0.38 s.
+All used cached public terrain and replayed weather. The cold runs each
+downloaded public traffic and can vary with network conditions. They
+do not establish a repeatable speed ratio or include app startup.
+
 The 18-clip rough-first command took a median **9.53 s** at 0749a12,
 down from **13.22 s** at 32ccff4 (28% less elapsed time). Three alternating
 runs took 10.03, 9.53 and 9.43 s versus 13.36, 13.22 and 12.82 s. All
@@ -296,7 +338,7 @@ old four-worker limit. Both worker counts gave the same guesses there.
 The default leaves one logical CPU
 free and caps workers at eight. Set `GEOGUESSER_WORKERS=4` to lower it.
 
-These are elapsed CLI times on a Core Ultra 7 256V, Linux amd64, Go 1.27.5,
+The cached batch measurements are elapsed CLI times on a Core Ultra 7 256V, Linux amd64, Go 1.27.5,
 with the same cached archive and replayed historical weather responses,
 excluding builds and downloads. There is no same-machine speed comparison
 with Dopplergeist. The staged search can overlook an isolated peak.
