@@ -1,12 +1,15 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"image/color"
 	"image/png"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +20,7 @@ import (
 	"geoguesser/internal/flights"
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
+	"geoguesser/internal/solver"
 	"geoguesser/internal/sound"
 	"geoguesser/internal/weather"
 )
@@ -50,6 +54,30 @@ func traffic(t *testing.T) *flights.Store {
 	}
 	t.Cleanup(s.Close)
 	return s
+}
+
+// told stands in for the solver, which has tests of its own: it says the round is
+// from spot, with a clock that much off, by the two aircraft that came nearest.
+func told(spot geo.LatLon, clock float64) finder {
+	return func(_ context.Context, r game.Round, _ places, progress func(float64)) (solver.Answer, error) {
+		progress(0.5)
+		near := map[uint32]float64{}
+		for _, t := range r.Tracks {
+			near[t.Hex] = math.Inf(1)
+			for _, p := range t.Points {
+				if at := p.T - r.Clip.Start - clock; at > 0 && at < r.Clip.Duration() {
+					near[t.Hex] = min(near[t.Hex], geo.Distance(spot, geo.LatLon{Lat: p.Lat, Lon: p.Lon}))
+				}
+			}
+		}
+		by := slices.Clone(r.Tracks)
+		slices.SortFunc(by, func(a, b flights.Track) int { return cmp.Compare(near[a.Hex], near[b.Hex]) })
+		g := solver.Guess{Spot: spot, Clock: clock, Score: 80, Clear: 60}
+		for _, t := range by[:2] {
+			g.Matches = append(g.Matches, solver.Match{Hex: t.Hex, Name: t.Name(), Pitch: 80, Score: 40, Near: near[t.Hex]})
+		}
+		return solver.Answer{Guess: g, Slack: r.Slack}, nil
+	}
 }
 
 func start(t *testing.T, a *app) *ui.Tester {
@@ -106,6 +134,9 @@ func TestRound(t *testing.T) {
 	}
 	a := newApp(store)
 	a.terrain = terrain
+	a.find = func(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, error) {
+		return told(r.Spot, 0)(ctx, r, sky, progress)
+	}
 	if data := os.Getenv("SHOTS"); data != "" {
 		real, _ := flights.DefaultDir()
 		a.tiles = newTiles(real, func() { a.post(a.changed) })
@@ -130,9 +161,6 @@ func TestRound(t *testing.T) {
 	waitFor(t, tt, "solver", func() bool { return a.solving.Peek() == 1 })
 	if a.failure != nil {
 		t.Fatal(a.failure)
-	}
-	if d := geo.Distance(a.answer.Spot, a.round.Spot); d > 300 {
-		t.Errorf("solver is %.0f m off", d)
 	}
 
 	// Choose the aircraft it recognized, by clicking it on the map.
@@ -199,7 +227,16 @@ func TestRound(t *testing.T) {
 func testRound(store *flights.Store, at float64) game.Round {
 	rng := rand.New(rand.NewPCG(5, 5))
 	spot := geo.LatLon{Lat: 40.6, Lon: -74.3}
-	return game.Record(store.Between(at-40, at+game.Length.Seconds()+15), spot, at, geo.FlatTerrain(), (*weather.Weather)(nil).Air, game.Easy, rng)
+	tracks := store.Between(at-40, at+game.Length.Seconds()+15)
+	// Making the sound of those too far to hear takes most of the time.
+	near := slices.DeleteFunc(slices.Clone(tracks), func(t flights.Track) bool {
+		return !slices.ContainsFunc(t.Points, func(p flights.Point) bool {
+			return geo.Distance(spot, geo.LatLon{Lat: p.Lat, Lon: p.Lon}) < 5000
+		})
+	})
+	r := game.Record(near, spot, at, geo.FlatTerrain(), (*weather.Weather)(nil).Air, game.Easy, rng)
+	r.Tracks = tracks
+	return r
 }
 
 func TestMapZoomKeepsPlace(t *testing.T) {
@@ -241,7 +278,7 @@ func TestRecordTooShort(t *testing.T) {
 	}
 }
 
-// The whole way of a real recording: microphone, flights, solver, and the
+// The whole way of a real recording but for the solver: microphone, flights, and the
 // player's own word for where it was.
 func TestRecordOwn(t *testing.T) {
 	store := traffic(t)
@@ -252,6 +289,7 @@ func TestRecordOwn(t *testing.T) {
 	// It delivers all at once, so the clock has to stand still.
 	a.wall = func() time.Time { return time.UnixMilli(int64(made.Clip.Start*1000) + 100) }
 	a.dir = t.TempDir()
+	a.find = told(made.Spot, -0.1)
 	tt := start(t, a)
 	if err := tt.Click("Record here"); err != nil {
 		t.Fatal(err)
@@ -259,9 +297,6 @@ func TestRecordOwn(t *testing.T) {
 	waitFor(t, tt, "solver", func() bool { return a.solving.Peek() == 1 })
 	if a.failure != nil {
 		t.Fatal(a.failure)
-	}
-	if d := geo.Distance(a.answer.Spot, made.Spot); d > 100 {
-		t.Errorf("solver is %.0f m off", d)
 	}
 	a.pin.Set(made.Spot)
 	tt.Frame()
@@ -325,6 +360,9 @@ func TestRecordNothing(t *testing.T) {
 	noise := sound.Synthesize(nil, nil, begin, 150, 3, 5)
 	a.backend = audiocapture.NewSliceBackend(audiocapture.Format{SampleRate: noise.Rate, Channels: 1}, noise.Samples)
 	a.wall = func() time.Time { return time.UnixMilli(int64(begin*1000) + 100) }
+	a.find = func(context.Context, game.Round, places, func(float64)) (solver.Answer, error) {
+		return solver.Answer{}, solver.ErrNothing
+	}
 	tt := start(t, a)
 	if err := tt.Click("Record here"); err != nil {
 		t.Fatal(err)

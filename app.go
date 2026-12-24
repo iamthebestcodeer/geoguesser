@@ -88,6 +88,9 @@ type app struct {
 	wall    func() time.Time     // the clock recordings are stamped with
 	awake   func() func()        // keeps the computer from sleeping until the result is called
 	choose  func() (string, error)
+	copy    func(string)           // to the clipboard
+	find    finder                 // the solver
+	copied  *ui.Signal[geo.LatLon] // the place last copied
 }
 
 // heard is a flight the solver recognized.
@@ -118,6 +121,8 @@ func newApp(store *flights.Store) *app {
 		ready:   ui.NewSignal(false),
 		camera:  ui.NewSignal(home),
 		pin:     ui.NewSignal(geo.LatLon{}),
+		find:    find,
+		copied:  ui.NewSignal(geo.LatLon{}),
 		picked:  ui.NewSignal(uint32(0)),
 		cursor:  ui.NewSignal(0.0),
 		playing: ui.NewSignal(false),
@@ -154,6 +159,7 @@ func runApp() error {
 	a.awake = func() func() { return mygo.Power.KeepAwake("Recording passing aircraft", false) }
 	a.backend = newBackend()
 	a.choose = chooseFile
+	a.copy = mygo.Clipboard.WriteText
 	a.tiles = newTiles(dir, func() { a.post(a.changed) })
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
@@ -246,6 +252,7 @@ func (a *app) clear() {
 	a.sky, a.skies, a.heard, a.file = nil, nil, nil, ""
 	a.answer, a.failure = solver.Answer{}, nil
 	a.pin.Set(geo.LatLon{})
+	a.copied.Set(geo.LatLon{})
 	a.picked.Set(0)
 	a.cursor.Set(0)
 	a.playing.Set(false)
@@ -296,11 +303,9 @@ func (a *app) open(r game.Round) {
 func (a *app) solve(r game.Round) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
-	terrain, rough, air := a.terrain, a.roundWeather().Air, a.roundWeather().Air
-	area := geo.Region
+	terrain, air := a.terrain, a.roundWeather().Air
 	if r.World {
-		area = geo.World
-		rough, air = (*weather.Weather)(nil).Air, a.skies.Air
+		air = a.skies.Air
 	}
 	planes, hum, tone := a.planes, a.hum, a.tone
 	go func() {
@@ -311,13 +316,7 @@ func (a *app) solve(r game.Round) {
 				}
 			})
 		}
-		var ans solver.Answer
-		var err error
-		if r.Slack > solver.Sure || r.World {
-			ans, err = solver.SolveWide(ctx, r.Clip, r.Slack, r.Tracks, area, terrain, rough, air, progress)
-		} else {
-			ans, err = solver.Solve(ctx, r.Clip, r.Slack, r.Tracks, terrain, air, progress)
-		}
+		ans, err := a.find(ctx, r, places{terrain, air}, progress)
 		if err == nil && ans.Doubtful() {
 			err = errDoubtful
 			if r.Slack > 0 && ans.Clear >= solver.Weak && ans.Flights() < 2 {

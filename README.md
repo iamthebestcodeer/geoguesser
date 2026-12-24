@@ -42,7 +42,8 @@ its files. Flights, terrain and map tiles are kept in
 
 Once you mark where it was, it lists what passed by and whether the recording
 picked it up. When several places fit about as well, all of them are shown, with
-the aircraft that each rests on.
+the aircraft that each rests on. **Copy** beside a place or your pin copies its
+coordinates, as map sites take them.
 
 For anything before the last six hours, and for the whole world, the flights of
 that day come from [adsb.lol](https://adsb.lol)'s archive, which adds a day early

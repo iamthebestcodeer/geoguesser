@@ -176,25 +176,27 @@ func (a *app) askWhen() {
 }
 
 func (a *app) sidebar() {
-	ui.Dynamic(func() {
-		a.redraw.Get()
-		switch a.phase.Get() {
-		case idle:
-			ui.Text("Where was this heard?").Style(heading)
-			ui.Text("Each round is a recording from a hidden spot around New York and New Jersey, made of flights from the last six hours. A propeller's hum falls in pitch as it passes. Work out which aircraft you hear, and from where.").Style(body)
-		case preparing:
-			ui.Text("Preparing the recording").Style(heading)
-		case recording:
-			ui.Text("Listening").Style(heading)
-			ui.Text("It works indoors too: put the microphone by a window and keep the room quiet. The longer it runs, up to an hour, the more aircraft pass and the surer the answer. Two propeller aircraft are usually enough, and you need not hear them yourself. Stop when you like, and the app looks for this spot from the sound.").Style(body)
-		case guessing:
-			a.guessPanel()
-		case revealed:
-			a.resultPanel()
-		}
+	// Several places can take more room than there is.
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(14)).Children(func() {
+		ui.Dynamic(func() {
+			a.redraw.Get()
+			switch a.phase.Get() {
+			case idle:
+				ui.Text("Where was this heard?").Style(heading)
+				ui.Text("Each round is a recording from a hidden spot around New York and New Jersey, made of flights from the last six hours. A propeller's hum falls in pitch as it passes. Work out which aircraft you hear, and from where.").Style(body)
+			case preparing:
+				ui.Text("Preparing the recording").Style(heading)
+			case recording:
+				ui.Text("Listening").Style(heading)
+				ui.Text("It works indoors too: put the microphone by a window and keep the room quiet. The longer it runs, up to an hour, the more aircraft pass and the surer the answer. Two propeller aircraft are usually enough, and you need not hear them yourself. Stop when you like, and the app looks for this spot from the sound.").Style(body)
+			case guessing:
+				a.guessPanel()
+			case revealed:
+				a.resultPanel()
+			}
+		})
+		ui.Text(a.message.Get).Label("Message").Style(strong)
 	})
-	ui.Text(a.message.Get).Label("Message").Style(strong)
-	ui.Box().Style(s.Grow(1))
 	ui.Text(a.air.Get).Style(body)
 	ui.Show(func() bool { p := a.phase.Get(); return p == guessing || p == revealed }, func() {
 		ui.Text(func() string {
@@ -250,6 +252,11 @@ func (a *app) guessPanel() {
 			}
 		}
 	})
+	ui.Dynamic(func() {
+		if pin := a.pin.Get(); pin != (geo.LatLon{}) {
+			a.coordinates("Your pin", pin)
+		}
+	})
 	text := "Guess here"
 	if a.file != "" {
 		text = "It was here"
@@ -297,11 +304,38 @@ func verdict(score float64) string {
 	return "heard clearly"
 }
 
+// written is a place as maps take it, to about a metre.
+func written(p geo.LatLon) string { return fmt.Sprintf("%.5f, %.5f", p.Lat, p.Lon) }
+
+// coordinates shows where a place is, to be copied.
+func (a *app) coordinates(name string, p geo.LatLon) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
+			ui.Text(name).Style(s.FontSize(12), s.TextColor(faint))
+			ui.Text(written(p)).Style(strong)
+		})
+		a.copyButton(name, p)
+	})
+}
+
+func (a *app) copyButton(name string, p geo.LatLon) {
+	ui.Button(func() string {
+		if a.copied.Get() == p {
+			return "Copied"
+		}
+		return "Copy"
+	}).Label("Copy " + name).Style(s.NoShrink(true)).OnClick(func() {
+		a.copy(written(p))
+		a.copied.Set(p)
+	})
+}
+
 func (a *app) resultPanel() {
 	if a.round.Known {
 		d := geo.Distance(a.pin.Peek(), a.round.Spot)
 		ui.Text(distance(d)+" off").Style(s.FontSize(26), s.FontWeight(s.Bold), s.TextColor(you))
 		ui.Text(fmt.Sprintf("%d of 5000 points", game.Points(d))).Style(strong)
+		a.coordinates("The hidden spot", a.round.Spot)
 	}
 	if a.solving.Get() < 1 {
 		ui.Text("You were faster than the solver.").Style(body)
@@ -322,6 +356,9 @@ func (a *app) solverResult(known bool) {
 		ui.Text("Solver: "+distance(geo.Distance(a.answer.Spot, a.round.Spot))+" off").
 			Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(robot))
 	}
+	if len(a.answer.Rivals()) == 0 { // they are listed with theirs below
+		a.coordinates("The solver's place", a.answer.Spot)
+	}
 	ui.Text("It recognized " + strings.Join(aircraft(a.answer.Guess), ", ") + ". Their curves are drawn in blue over the recording.").Style(body)
 	if a.round.Slack > 0 {
 		off := "at the time you gave"
@@ -340,7 +377,7 @@ func (a *app) solverResult(known bool) {
 			ui.Text("None of them stands out, so it may be somewhere else altogether. A longer recording or a surer time helps.").Style(body)
 		}
 		for i, g := range append([]solver.Guess{a.answer.Guess}, rivals...) {
-			about := strings.Join(aircraft(g), ", ") + fmt.Sprintf(" at %.4f, %.4f", g.Spot.Lat, g.Spot.Lon)
+			about := strings.Join(aircraft(g), ", ") + " at " + written(g.Spot)
 			if i > 0 {
 				about += ", " + distance(geo.Distance(g.Spot, a.answer.Spot)) + " from 1"
 			}
@@ -351,11 +388,14 @@ func (a *app) solverResult(known bool) {
 			if known {
 				fits += ", " + distance(geo.Distance(g.Spot, a.round.Spot)) + " off"
 			}
-			ui.ButtonBase().Label(fmt.Sprintf("Show place %d", i+1)).Style(s.Width(s.Fill)).OnClick(func() { a.camera.Set(camera{g.Spot, 12}) }).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
-					ui.Text(fmt.Sprintf("%d. %s", i+1, fits)).Style(strong)
-					ui.Text(about).Style(s.FontSize(12), s.TextColor(faint))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.ButtonBase().Label(fmt.Sprintf("Show place %d", i+1)).Style(s.Grow(1), s.MinWidth(0)).OnClick(func() { a.camera.Set(camera{g.Spot, 12}) }).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+						ui.Text(fmt.Sprintf("%d. %s", i+1, fits)).Style(strong)
+						ui.Text(about).Style(s.FontSize(12), s.TextColor(faint))
+					})
 				})
+				a.copyButton(fmt.Sprintf("place %d", i+1), g.Spot)
 			})
 		}
 	}

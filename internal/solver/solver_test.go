@@ -56,6 +56,21 @@ func TestSolve(t *testing.T) {
 	}
 }
 
+// With the time stated 45 seconds wrong, the place and the time are both found.
+func TestSolveWide(t *testing.T) {
+	near := []flights.Track{leg(1, 1000, 0, 0, 55, 30), leg(2, 0, -1500, 70, 65, 60), leg(3, -1200, 500, 160, 48, 90)}
+	decoys := []flights.Track{leg(4, 20000, 9000, 200, 60, 40), leg(5, -30000, 12000, 95, 50, 85)}
+	clip := heardAt(near, center)
+	clip.Start += 45
+	a, err := SolveWide(context.Background(), clip, 60, append(decoys, near...), geo.Region, geo.FlatTerrain(), still, still, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := geo.Distance(a.Spot, center); d > 150 || math.Abs(a.Clock+45) > 1.5 || a.Flights() != 3 {
+		t.Errorf("%.0f m off, clock %+.1f s, want -45: %+v", d, a.Clock, a)
+	}
+}
+
 // One straight flight sounds the same from both sides: one of the answers must
 // be the spot.
 func TestSolveMirrored(t *testing.T) {

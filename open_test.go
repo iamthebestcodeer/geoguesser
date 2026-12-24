@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -51,14 +52,13 @@ func TestMadeAt(t *testing.T) {
 	}
 }
 
-// A file whose time is stated 80 seconds wrong is placed, and its time found.
+// A file whose time is stated 80 seconds wrong goes to the solver as stated, and is
+// shown at the time that the solver finds.
 func TestOpenRecording(t *testing.T) {
 	store := traffic(t)
 	a := newApp(store)
 	a.terrain = geo.FlatTerrain()
 	tt := start(t, a)
-	defer func(d time.Duration) { game.Length = d }(game.Length)
-	game.Length = 4 * time.Minute // for more aircraft: the time has to be found as well
 	at := float64(time.Now().Unix()) - 180
 	r := testRound(store, at)
 	name := filepath.Join(t.TempDir(), "voice.wav")
@@ -74,6 +74,11 @@ func TestOpenRecording(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, "the question when", func() bool { return a.opened.Peek() != "" })
+	var asked game.Round
+	a.find = func(ctx context.Context, q game.Round, sky places, progress func(float64)) (solver.Answer, error) {
+		asked = q
+		return told(r.Spot, at-q.Clip.Start)(ctx, q, sky, progress)
+	}
 	stated := time.Unix(int64(at)+80, 0)
 	a.when.Set(stated)
 	a.seconds.Set(float64(stated.Second()))
@@ -86,11 +91,11 @@ func TestOpenRecording(t *testing.T) {
 	if a.failure != nil {
 		t.Fatal(a.failure)
 	}
-	if d := geo.Distance(a.answer.Spot, r.Spot); d > 300 {
-		t.Errorf("%.0f m off, score %.1f with %d rivals", d, a.answer.Score, len(a.answer.Rivals()))
+	if asked.Clip.Start != at+80 || asked.Slack != 120 || asked.World || len(asked.Tracks) == 0 {
+		t.Errorf("asked about %f give or take %.0f s, want %f and 120; %d tracks", asked.Clip.Start, asked.Slack, at+80, len(asked.Tracks))
 	}
-	if off := a.round.Clip.Start - at; math.Abs(off) > 2 {
-		t.Errorf("the time came out %.1f s off", off)
+	if off := a.round.Clip.Start - at; math.Abs(off) > 0.01 || !tt.HasText("1:20 earlier than you gave") {
+		t.Errorf("shown %.1f s off, texts %q", off, tt.Texts())
 	}
 	shoot(t, tt, "opened")
 }
@@ -101,20 +106,18 @@ func TestRivalsShown(t *testing.T) {
 	a := newApp(store)
 	a.terrain = geo.FlatTerrain()
 	tt := start(t, a)
+	place := func(lat, lon, score float64) solver.Guess {
+		return solver.Guess{Spot: geo.LatLon{Lat: lat, Lon: lon}, Score: score, Clear: 40, Matches: []solver.Match{{Hex: 1, Name: "N1"}, {Hex: 2, Name: "N2"}}}
+	}
+	a.find = func(context.Context, game.Round, places, func(float64)) (solver.Answer, error) {
+		return solver.Answer{Guess: place(40.6, -74.3, 80), Others: []solver.Guess{place(40.9, -73.9, 76), place(41, -74, 74), place(41.1, -74, 72), place(40.2, -74.5, 71)}, Slack: 120}, nil
+	}
 	r := testRound(store, float64(time.Now().Unix())-100)
 	r.Known = false
 	go a.open(r)
 	waitFor(t, tt, "the solver", func() bool { return a.solving.Peek() == 1 })
-	place := func(lat, lon, score float64) solver.Guess {
-		return solver.Guess{Spot: geo.LatLon{Lat: lat, Lon: lon}, Score: score, Clear: 40, Matches: []solver.Match{{Hex: 1, Name: "N1"}, {Hex: 2, Name: "N2"}}}
-	}
-	a.answer = solver.Answer{Guess: place(40.6, -74.3, 80), Others: []solver.Guess{place(40.9, -73.9, 76), place(41, -74, 30)}, Slack: 120}
-	a.failure = nil
-	a.camera.Set(frameAll([]geo.LatLon{a.answer.Spot, a.answer.Others[0].Spot}))
-	a.changed()
-	tt.Frame()
 	texts := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"It could be any of these 2 places", "1. Fits best", "2. Fits 95% as well"} {
+	for _, want := range []string{"It could be any of these 5 places", "1. Fits best", "2. Fits 95% as well"} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("no %q in %q", want, texts)
 		}
@@ -125,6 +128,21 @@ func TestRivalsShown(t *testing.T) {
 	if a.camera.Peek().at != a.answer.Others[0].Spot {
 		t.Error("the map did not go to the second place")
 	}
-	a.camera.Set(frameAll([]geo.LatLon{a.answer.Spot, a.answer.Others[0].Spot}))
+	var copied string
+	a.copy = func(text string) { copied = text }
+	if err := tt.Click("Copy place 2"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Frame(); copied != "40.90000, -73.90000" || !tt.HasText("Copied") {
+		t.Errorf("copied %q", copied)
+	}
+	// The last one is reached by scrolling.
+	place2, _ := tt.Find("Show place 2")
+	tt.Scroll(place2.Center(), 0, 1000)
+	tt.Frame()
+	last, ok := tt.Find("Copy place 5")
+	if m, _ := tt.Find("Map"); !ok || last.Y+last.H > m.Y+m.H {
+		t.Errorf("place 5 is at %+v, out of sight", last)
+	}
 	shoot(t, tt, "rivals")
 }
