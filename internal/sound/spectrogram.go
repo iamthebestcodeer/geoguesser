@@ -64,6 +64,39 @@ func Analyze(c Clip) *Spectrogram {
 	return s
 }
 
+// selectBin finds one order statistic in a scratch window of finite levels.
+// Limit the partitioning work even on unusually shaped spectra.
+func selectBin(w []float32, k int) float32 {
+	for budget := 3 * len(w); len(w) > 12 && budget >= len(w); {
+		budget -= len(w)
+		pivot := w[len(w)/2]
+		i, j := 0, len(w)-1
+		for i <= j {
+			for w[i] < pivot {
+				i++
+			}
+			for w[j] > pivot {
+				j--
+			}
+			if i <= j {
+				w[i], w[j] = w[j], w[i]
+				i++
+				j--
+			}
+		}
+		if k <= j {
+			w = w[:j+1]
+		} else if k >= i {
+			w = w[i:]
+			k -= i
+		} else {
+			return pivot
+		}
+	}
+	slices.Sort(w)
+	return w[k]
+}
+
 // whiten removes the shape of the background: per frame, the level of the
 // frequencies around each one, and per frequency, what stays put for half a
 // minute, as mains hum and idling engines do but nothing flying past does.
@@ -76,8 +109,7 @@ func (s *Spectrogram) whiten() {
 		for k := range base {
 			c := min(k*stride, numBins-1)
 			w = append(w[:0], row[max(0, c-half):min(numBins, c+half+1)]...)
-			slices.Sort(w)
-			base[k] = w[len(w)/2]
+			base[k] = selectBin(w, len(w)/2)
 		}
 		out := make([]float32, numBins)
 		for b := range out {
@@ -98,12 +130,16 @@ func (s *Spectrogram) whiten() {
 			col[i] = f[b]
 		}
 		var w []float32
+		last := -1
 		steady := float32(0)
 		for i, f := range s.Frames {
 			if i%4 == 0 { // it changes slowly
-				w = append(w[:0], col[max(0, min(i-reach, n-2*reach)):min(n, max(i+reach, 2*reach))]...)
-				slices.Sort(w)
-				steady = w[len(w)*2/5] - usual
+				lo := max(0, min(i-reach, n-2*reach))
+				if lo != last {
+					last = lo
+					w = append(w[:0], col[lo:min(n, lo+2*reach)]...)
+					steady = selectBin(w, len(w)*2/5) - usual
+				}
 			}
 			// The log of noise power spreads by about 1.28.
 			f[b] = min(5, max(-1.5, (col[i]-steady)/1.28))
