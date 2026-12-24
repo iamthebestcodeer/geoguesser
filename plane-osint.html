@@ -43,11 +43,11 @@ footer{margin-top:2.5cqw;color:var(--dim);font-size:1.75cqw;letter-spacing:0;dis
 </div>
 <div class="legend"><em>■ GEOGUESSER</em><b>■ DOPPLERGEIST</b><span>HITS / 17</span></div>
 <div id="chart"></div>
-<aside><em>6 of 7 categories won.</em> They still win at 100 m with alternatives.<br>Two of our first guesses missed by over 13 km. Please keep your day job.</aside>
-<footer>LIVERMORE, CA · 17 MAY 2026 · PUBLIC PHONE AUDIO · ±5 S · FULL ARCHIVE<br>Geoguesser 501bead · up to 5 guesses · DOPPLERGEIST e61260e sometimes lists more.<br>Source · Pathak, Zenodo 24075029 &amp; DOPPLERGEIST / benchmarks / LIVERMORE.md</footer>
+<aside><em>7 of 7 categories won.</em> 5.2× faster than our earlier build.<br>Two of our first guesses missed by over 13 km. The plane declined to comment.</aside>
+<footer>LIVERMORE, CA · 17 MAY 2026 · PUBLIC PHONE AUDIO · ±5 S · FULL ARCHIVE<br>Geoguesser 32ccff4 · up to 5 guesses · DOPPLERGEIST e61260e sometimes lists more.<br>Source · Pathak, Zenodo 24075029 &amp; DOPPLERGEIST / benchmarks / LIVERMORE.md</footer>
 </article></main>
 <script>
-for(const [label,a,b] of [['Aircraft first',15,14],['First ≤ 100 m',8,3],['First ≤ 500 m',15,9],['First ≤ 1 km',15,12],['Any ≤ 100 m',9,14],['Any ≤ 500 m',16,15],['Any ≤ 1 km',17,16]]){
+for(const [label,a,b] of [['Aircraft first',15,14],['First ≤ 100 m',8,3],['First ≤ 500 m',15,9],['First ≤ 1 km',15,12],['Any ≤ 100 m',15,14],['Any ≤ 500 m',16,15],['Any ≤ 1 km',17,16]]){
 document.getElementById('chart').insertAdjacentHTML('beforeend',`<div class="row"><label>${label}</label><div class="bar"><i style="width:${100*a/17}%"></i><i style="width:${100*b/17}%"></i></div><strong>${a} <b>${b}</b></strong></div>`)
 }
 </script></html>

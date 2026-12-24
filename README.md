@@ -202,14 +202,34 @@ normally starts with rough tracks unless it already has that day.
 
 | Historical weather, ±5 s | Right aircraft first | First ≤100 m | First ≤500 m | First ≤1 km | Any ≤100 m | Any ≤500 m | Any ≤1 km |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Geoguesser 501bead, full tracks | 15 | 8 | 15 | 15 | 9 | 16 | 17 |
-| Geoguesser 501bead, rough tracks first | 14 | 6 | 14 | 14 | 8 | 15 | 16 |
+| Geoguesser 32ccff4, full tracks | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
+| Geoguesser 32ccff4, rough tracks first | 14 | 6 | 14 | 14 | 11 | 15 | 16 |
 | [Dopplergeist e61260e, published](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/LIVERMORE.md) | 14 | 3 | 9 | 12 | 14 | 15 | 16 |
 
 “Any” counts up to five places here. Dopplergeist sometimes lists more.
 The closest alternatives are correlated and the programs use different
 confidence rules. Since 68fc782 the refinement stays inside the requested
 ±5 seconds. Earlier versions could move up to two seconds farther.
+
+Compared with 501bead, the number of recordings with a listed place
+within 100 m rose from **9 to 15** on full tracks, **8 to 11** with rough
+tracks first, and **6 to 8** on 22 recordings from the other five days
+(rough first). First choices and the 500 m and 1 km hit counts held on
+all three sets. On May 17 with seasonal air, 100 m coverage went from
+8 to 10. Moving the stated clocks by three seconds early or late held at
+4 and 2 respectively. The tightest distances depend heavily on timing.
+
+For a clear propeller match on a short recording, the solver reuses the
+spectrogram to check up to 16 harmonics. It separately follows the
+strongest lines and the upper harmonics omitted from the broad search.
+For one flight it also tests displacement along the track as the clock
+moves within the requested bounds. Each proposed location must still
+match the leading aircraft and pass the ordinary rival score threshold.
+At most two local fits can replace weaker or repeated guesses. When the
+list already contains three strong alternatives for that flight, only
+one slot can change. This keeps more of the competing flight paths and
+clock offsets, though a useful mirror location can still be lost.
+The first choice cannot change in this step.
 
 - R17 gained a place 64 m away by checking directly under the aircraft.
 - R36 had many plausible flights. Where a secondary aircraft has two
@@ -236,11 +256,15 @@ unseen recordings.
 
 #### Desktop speed
 
-The same 18-clip full-track command (including R60) took 30.21 s at
-4d636cd and a median **5.68 s** at 501bead, a **5.3×** speedup. The three
-runs took 5.57, 5.90 and 5.68 s with seven workers. With the old four-worker
-limit it took 7.22 and 7.37 s, about 4.1× faster. Both worker counts
-returned the same printed guesses. The default leaves one logical CPU
+The 18-clip full-track command (including R60) took 30.21 s at
+4d636cd and a median **5.79 s** at 32ccff4, a **5.2×** speedup. The
+three runs took 5.79, 5.72 and 6.05 s with seven workers. With local
+alternatives but before sharing spectral folding, the median at 7452f62
+was 5.91 s (5.91, 5.93, 5.61). The difference is small relative to the
+run-to-run variation. The earlier 501bead without the new alternatives
+took a median 5.68 s with seven workers, and 7.22 and 7.37 s with the
+old four-worker limit. Both worker counts gave the same guesses there.
+The default leaves one logical CPU
 free and caps workers at eight. Set `GEOGUESSER_WORKERS=4` to lower it.
 
 These are elapsed CLI times on a Core Ultra 7 256V, Linux amd64, Go 1.27.5,
