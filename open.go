@@ -206,7 +206,7 @@ func (a *app) load(name string) {
 		a.begin.Set(0)
 		a.hour.Set(clearestHour)
 		a.when.Set(at)
-		a.seconds.Set(float64(at.Second()))
+		a.seconds.Set(float64(at.Second()) + float64(at.Nanosecond()/1e6)/1000)
 		a.opened.Set(filepath.Base(name))
 	})
 }
@@ -214,7 +214,8 @@ func (a *app) load(name string) {
 // stated is the time the player settled on.
 func (a *app) stated() time.Time {
 	t := a.when.Peek()
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), int(a.seconds.Peek()), 0, t.Location())
+	ms := int(math.Round(a.seconds.Peek() * 1000))
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), ms/1000, ms%1000*1e6, t.Location())
 }
 
 // excerpt is what is searched of a clip: from that many seconds into it, as far as
@@ -240,7 +241,7 @@ func (a *app) search() {
 	if slack == day/2 { // whatever the time says
 		at = time.Date(at.Year(), at.Month(), at.Day(), 12, 0, 0, 0, at.Location())
 	}
-	clip.Start = float64(at.Unix())
+	clip.Start = float64(at.UnixMilli()) / 1000
 	long, chosen, from := clip.Duration() > maxRecord.Seconds(), a.hour.Peek() == chosenHour, a.begin.Peek()*60
 	a.opened.Set("")
 	a.clip = sound.Clip{}
@@ -269,6 +270,14 @@ func (a *app) search() {
 			name += ", the part from " + clock(from) + " on"
 		}
 		from, to := clip.Start-slack-solver.Before, clip.Start+clip.Duration()+slack+15
+		// Overlap short recordings with traffic and weather retrieval.
+		// A buffered result lets the worker finish on cancellation or error.
+		// Avoid holding an hour's spectrogram while waiting for the network.
+		var ready chan measuredClip
+		if clip.Duration() <= 5*60 {
+			ready = make(chan measuredClip, 1)
+			go func() { ready <- measureClip(clip) }()
+		}
 		tracks, exact, sky, err := a.flightsOf(ctx, from, to, world, tell)
 		if err != nil {
 			a.post(func() {
@@ -289,7 +298,18 @@ func (a *app) search() {
 			}
 		})
 		if ctx.Err() == nil {
-			a.open(game.Round{Clip: clip, Tracks: tracks, Slack: slack, World: world, Exact: exact})
+			round := game.Round{Clip: clip, Tracks: tracks, Slack: slack, World: world, Exact: exact}
+			if ready == nil {
+				a.open(round)
+				return
+			}
+			select {
+			case m := <-ready:
+				if ctx.Err() == nil {
+					a.showRound(round, m)
+				}
+			case <-ctx.Done():
+			}
 		}
 	}()
 }

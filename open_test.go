@@ -54,7 +54,7 @@ func TestMadeAt(t *testing.T) {
 	}
 }
 
-// A file whose time is stated 80 seconds wrong goes to the solver as stated, and is
+// A file whose time is stated 80.375 seconds wrong goes to the solver as stated, and is
 // shown at the time that the solver finds.
 func TestOpenRecording(t *testing.T) {
 	store := traffic(t)
@@ -81,9 +81,9 @@ func TestOpenRecording(t *testing.T) {
 		asked = q
 		return told(r.Spot, at-q.Clip.Start)(ctx, q, sky, progress)
 	}
-	stated := time.Unix(int64(at)+80, 0)
+	stated := time.Unix(int64(at)+80, 375*time.Millisecond.Nanoseconds())
 	a.when.Set(stated)
-	a.seconds.Set(float64(stated.Second()))
+	a.seconds.Set(float64(stated.Second()) + .375)
 	tt.Frame()
 	shoot(t, tt, "when")
 	if err := tt.Click("Find where"); err != nil {
@@ -93,8 +93,8 @@ func TestOpenRecording(t *testing.T) {
 	if a.failure != nil {
 		t.Fatal(a.failure)
 	}
-	if asked.Clip.Start != at+80 || asked.Slack != 120 || asked.World || len(asked.Tracks) == 0 {
-		t.Errorf("asked about %f give or take %.0f s, want %f and 120; %d tracks", asked.Clip.Start, asked.Slack, at+80, len(asked.Tracks))
+	if asked.Clip.Start != at+80.375 || asked.Slack != 120 || asked.World || len(asked.Tracks) == 0 {
+		t.Errorf("asked about %f give or take %.0f s, want %f and 120; %d tracks", asked.Clip.Start, asked.Slack, at+80.375, len(asked.Tracks))
 	}
 	if off := a.round.Clip.Start - at; math.Abs(off) > 0.01 || !tt.HasText("1:20 earlier than you gave") {
 		t.Errorf("shown %.1f s off, texts %q", off, tt.Texts())

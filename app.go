@@ -289,21 +289,35 @@ func (a *app) newRound() {
 
 // open measures a round's recording and shows it. It runs off the UI thread.
 func (a *app) open(r game.Round) {
+	a.showRound(r, measureClip(r.Clip))
+}
+
+type measuredClip struct {
+	rec       *solver.Recording
+	hum, tone *sound.Ridges
+	img       *image.RGBA
+	elapsed   time.Duration
+}
+
+func measureClip(clip sound.Clip) measuredClip {
 	began := time.Now()
-	rec := &solver.Recording{Clip: r.Clip}
+	rec := &solver.Recording{Clip: clip}
 	spec, hum, tone := rec.Prepare()
 	measured := time.Since(began)
-	img := spectrogramImage(spec)
+	return measuredClip{rec, hum, tone, spectrogramImage(spec), measured}
+}
+
+func (a *app) showRound(r game.Round, m measuredClip) {
 	planes := planesOf(r.Tracks)
 	a.post(func() {
-		a.round, a.planes, a.hum, a.tone, a.picture = &r, planes, hum, tone, ui.NewBitmap(img)
+		a.round, a.planes, a.hum, a.tone, a.picture = &r, planes, m.hum, m.tone, ui.NewBitmap(m.img)
 		a.player = audio.NewSound(r.Clip.Rate, 1, r.Clip.Samples).NewPlayer()
 		a.phase.Set(guessing)
 		if r.Known {
 			a.camera.Set(home)
 		}
 		a.changed()
-		a.solve(r, rec, measured)
+		a.solve(r, m.rec, m.elapsed)
 	})
 }
 

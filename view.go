@@ -143,7 +143,7 @@ func (a *app) askWhen() {
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.DateInput(a.when).Label("Date")
 		ui.TimeInput(a.when).Label("Time it began")
-		ui.NumberInput(a.seconds, 0, 59, 1).Label("Seconds").Style(s.Width(110))
+		ui.NumberInput(a.seconds, 0, 59.999, 0.001).Label("Seconds").Style(s.Width(130))
 		ui.Text("s").Style(body)
 	})
 	if whole := a.clip.Duration(); whole > maxRecord.Seconds() {
