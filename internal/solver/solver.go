@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"math/bits"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -499,7 +500,7 @@ func (s *search) grid(f *flight, fn func(x, y float64)) {
 	if to-from < 10 {
 		return
 	}
-	seen := map[[2]int]bool{}
+	seen := map[[2]int]uint64{}
 	r := int(reach / grid)
 	for t := from; t <= to; t += 2 {
 		pos, _ := p.At(t)
@@ -508,15 +509,23 @@ func (s *search) grid(f *flight, fn func(x, y float64)) {
 		}
 		cx, cy := int(math.Round(pos.X/grid)), int(math.Round(pos.Y/grid))
 		for dy := -r; dy <= r; dy++ {
-			for dx := -r; dx <= r; dx++ {
-				c := [2]int{cx + dx, cy + dy}
-				if dx*dx+dy*dy > r*r || seen[c] {
+			// Consecutive discs overlap almost entirely. Mark a row in
+			// blocks of 64 cells, visiting only new bits from west to east.
+			half := int(math.Sqrt(float64(r*r - dy*dy)))
+			lo, hi := cx-half, cx+half
+			for x0 := lo &^ 63; x0 <= hi; x0 += 64 {
+				key := [2]int{x0, cy + dy}
+				mask := (^uint64(0) << max(0, lo-x0)) & (^uint64(0) >> max(0, x0+63-hi))
+				prev := seen[key]
+				if mask&^prev == 0 {
 					continue
 				}
-				seen[c] = true
-				x, y := float64(c[0])*grid, float64(c[1])*grid
-				if geo.Region.Contains(p.Frame.LatLon(x, y)) {
-					fn(x, y)
+				seen[key] = prev | mask
+				for cells := mask &^ prev; cells != 0; cells &= cells - 1 {
+					x, y := float64(x0+bits.TrailingZeros64(cells))*grid, float64(cy+dy)*grid
+					if geo.Region.Contains(p.Frame.LatLon(x, y)) {
+						fn(x, y)
+					}
 				}
 			}
 		}

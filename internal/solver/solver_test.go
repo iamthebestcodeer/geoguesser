@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	"geoguesser/internal/flights"
@@ -276,5 +277,36 @@ func TestSinglePassFineResolution(t *testing.T) {
 	_, along := geo.NewFrame(center).XY(g.Spot)
 	if g.Flights() != 1 || math.Abs(along) > 5 {
 		t.Fatalf("matched %d flights, %.1f m along track from the listener", g.Flights(), along)
+	}
+}
+
+func TestGridVisitsEachDiscInOrder(t *testing.T) {
+	track := leg(1, 0, 0, 130, 135, 60)
+	path := sound.Paths(track.Points)[0]
+	s := search{start: path.Start + 20, frames: 240}
+	for _, tone := range []bool{false, true} {
+		grid := coarseGrid
+		if tone {
+			grid = toneGrid
+		}
+		r := int(reach / grid)
+		var got, want [][2]float64
+		s.grid(&flight{path: path, tone: tone}, func(x, y float64) { got = append(got, [2]float64{x, y}) })
+		seen := map[[2]int]bool{}
+		for at := path.Start; at <= s.start+float64(s.frames)*sound.FrameHop; at += 2 {
+			p, _ := path.At(at)
+			for y := -r; y <= r; y++ {
+				for x := -r; x <= r; x++ {
+					key := [2]int{int(math.Round(p.X/grid)) + x, int(math.Round(p.Y/grid)) + y}
+					if x*x+y*y <= r*r && !seen[key] {
+						seen[key] = true
+						want = append(want, [2]float64{float64(key[0]) * grid, float64(key[1]) * grid})
+					}
+				}
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("grid %v mismatch: got %d cells, want %d", grid, len(got), len(want))
+		}
 	}
 }
