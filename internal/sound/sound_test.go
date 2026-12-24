@@ -164,3 +164,29 @@ func TestHearStepsKeepUp(t *testing.T) {
 		}
 	}
 }
+
+func TestSustained(t *testing.T) {
+	const n, pitch = 31, 250
+	r := &Ridges{band: Hum, every: 1}
+	heard, weights := make([]Heard, n), make([]float32, n)
+	for i := range n {
+		heard[i] = Heard{Shift: 1, OK: true}
+		weights[i] = 1
+		row := make([]float32, Hum.bins)
+		// A slowly rising engine note and a brighter, unrelated line
+		// jumping between two pitches every frame.
+		off := int(Hum.margin/LogStep + 0.5)
+		row[off+pitch+i-n/2] = 5
+		row[off+pitch+100+10*(i%2)] = 6
+		r.Frames = append(r.Frames, row)
+	}
+	score := r.Sustained(heard, weights, pitch)
+	want := (5*n - (n - 1)) / math.Sqrt(n)
+	if math.Abs(score-want) > 1e-5 || score <= r.Sustained(heard, weights, pitch+100) {
+		t.Fatalf("slow drift scored %.2f, want %.2f and ahead of jumping line", score, want)
+	}
+	weights[n/2] = 0
+	if r.Sustained(heard, weights, pitch) != 0 {
+		t.Fatal("compared a track missing part of the pass")
+	}
+}

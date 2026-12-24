@@ -59,7 +59,8 @@ type Guess struct {
 	// Clock is how much later than stated the recording was made, in seconds.
 	Clock float64
 	// usual is what a hum and a tone had to reach to be recognized.
-	usual [2]float32
+	usual     [2]float32
+	sustained float64 // support throughout a short single-aircraft recording
 }
 
 // Flights is how many aircraft it recognized. One lost for a while is matched in
@@ -99,10 +100,12 @@ func (a Answer) ByStatedTime() bool { return a.Slack > Sure && a.Flights() == 1 
 // Weak is the Clear below which an answer may well be wrong.
 const Weak = 18
 
+const rivalFraction = 0.85
+
 // Rivals are the other spots that fit nearly as well, best first.
 func (a Answer) Rivals() []Guess {
 	n := 0
-	for n < len(a.Others) && a.Others[n].Score > 0.85*a.Score {
+	for n < len(a.Others) && a.Others[n].Score > rivalFraction*a.Score {
 		n++
 	}
 	return a.Others[:n]
@@ -213,13 +216,17 @@ func SolveRough(ctx context.Context, clip sound.Clip, slack float64, tracks []fl
 		// One straight flight fits as well at any clock, so the one stated is as
 		// good as what the search came upon.
 		if len(g.Matches) > 0 && g.Flights() == 1 && slack > Sure && slices.ContainsFunc(all, func(o Guess) bool {
-			return o.Clock == 0 && len(o.Matches) > 0 && o.Matches[0].Hex == g.Matches[0].Hex && o.Score > 0.85*g.Score
+			return o.Clock == 0 && len(o.Matches) > 0 && o.Matches[0].Hex == g.Matches[0].Hex && o.Score > rivalFraction*g.Score
 		}) {
 			continue
 		}
 		all = append(all, g)
 	}
-	return conclude(all, Answer{Took: time.Since(began), Tried: a.Tried + b.Tried, Slack: slack})
+	out, err := conclude(all, Answer{Took: time.Since(began), Tried: a.Tried + b.Tried, Slack: slack})
+	if err != nil {
+		return out, err
+	}
+	return out.comparePasses()
 }
 
 // byGrid tries a grid of spots around every flight.
@@ -318,7 +325,7 @@ func byGrid(ctx context.Context, clip sound.Clip, slack float64, tracks []flight
 			}
 		})
 	}
-	return conclude(guesses, Answer{Took: time.Since(began), Tried: tried, Slack: slack})
+	return s.finish(guesses, Answer{Took: time.Since(began), Tried: tried, Slack: slack}, fine, air, &bufs[0])
 }
 
 // conclude fills in the answer: the best guess, and others elsewhere.
@@ -656,7 +663,15 @@ func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
 		at = s.climb(r, at, all, steps, b)
 		total, all = s.judge(r, at, b)
 	}
+	return s.guess(r, at, total, all, b)
+}
+
+func (s *search) guess(r sheets, at geo.LatLon, total float64, all []found, b *buffers) Guess {
 	g := Guess{Spot: at, Score: total, usual: [2]float32{s.detectHum, s.detectTone}}
+	if len(all) == 1 && !all[0].f.tone && float64(s.frames)*sound.FrameHop <= 2*passReach {
+		s.hear(r, all[0].f, at, b)
+		g.sustained = r.hum.Sustained(b.heard, b.weight, all[0].pitch)
+	}
 	for _, m := range all {
 		_, band := r.of(m.f)
 		g.Clear += float64(m.score - s.detect(m.f))

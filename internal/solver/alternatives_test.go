@@ -1,0 +1,72 @@
+package solver
+
+import (
+	"testing"
+
+	"geoguesser/internal/flights"
+	"geoguesser/internal/geo"
+	"geoguesser/internal/sound"
+)
+
+func TestComparePasses(t *testing.T) {
+	frame := geo.NewFrame(center)
+	peak := Guess{Spot: center, Matches: []Match{{Hex: 1}}, Score: 40, Clear: 30, sustained: 25}
+	rival := Guess{Spot: frame.LatLon(2000, 0), Matches: []Match{{Hex: 2}}, Score: 36, Clear: 26, sustained: 35}
+	for _, tc := range []struct {
+		name   string
+		change func(*Guess)
+		want   uint32
+	}{
+		{"sustained rival", func(*Guess) {}, 2},
+		{"small difference", func(g *Guess) { g.sustained = 28 }, 1},
+		{"weak match", func(g *Guess) { g.Clear = Weak - 1 }, 1},
+		{"missing coverage", func(g *Guess) { g.sustained = 0 }, 1},
+		{"outside rivals", func(g *Guess) { g.Score = 30 }, 1},
+		{"same aircraft", func(g *Guess) { g.Matches = peak.Matches }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := rival
+			tc.change(&g)
+			a, err := conclude([]Guess{peak, g}, Answer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := a.comparePasses()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Matches[0].Hex != tc.want || got.Score < got.Others[0].Score || (tc.want == 2 && !got.Tied()) || (tc.want == 1 && got.Spot != center) {
+				t.Fatalf("unexpected ranking: %+v", got)
+			}
+		})
+	}
+}
+
+func TestMiddleOfHighPass(t *testing.T) {
+	track := leg(1, 0, 0, 0, 90, 60)
+	for i := range track.Points {
+		track.Points[i].Alt = 4000
+	}
+	clip := heardAt([]flights.Track{track}, center)
+	spec := sound.Analyze(clip)
+	r := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	s := search{start: spec.Start, frames: len(spec.Frames), terrain: geo.FlatTerrain(), detectHum: leastDetect, detectTone: leastDetect}
+	s.fly(track, sound.Paths(track.Points)[0], clip, still)
+	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	var sides []Guess
+	for _, x := range []float64{-600, 600} {
+		at := geo.NewFrame(center).LatLon(x, 0)
+		total, found := s.judge(r, at, &b)
+		sides = append(sides, s.guess(r, at, total, found, &b))
+	}
+	a, err := s.finish(sides, Answer{}, r, still, &b)
+	if err != nil || len(a.all) != 3 {
+		t.Fatalf("missing middle: %+v, %v", a, err)
+	}
+	for _, g := range a.all {
+		if geo.Distance(g.Spot, center) < 1 && g.Score > 0 && g.Matches[0].Hex == track.Hex {
+			return
+		}
+	}
+	t.Fatal("middle did not match the flight")
+}

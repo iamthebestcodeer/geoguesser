@@ -315,6 +315,38 @@ func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pit
 	return score / float32(math.Sqrt(float64(norm))), pitch * r.every
 }
 
+// Sustained measures how well a hum can be followed through the whole
+// recording, giving approach and departure as much weight as the loudest
+// part. Allow up to 4% variation around the fitted pitch. Each half-second
+// it can move by one bin (0.2%), at a cost of one noise standard deviation.
+// A track missing part of the pass can't be compared this way.
+func (r *Ridges) Sustained(heard []Heard, weight []float32, pitch int) float64 {
+	if len(weight) == 0 || r.every != 1 {
+		return 0
+	}
+	const radius = 20
+	var sums [2*radius + 1]float32
+	for i, w := range weight {
+		if w == 0 {
+			return 0
+		}
+		start := int((math.Log(heard[i].Shift)+r.band.margin)/LogStep+0.5) + pitch - radius
+		if start < 0 || start+len(sums) > len(r.Frames[i]) {
+			return 0
+		}
+		row := r.Frames[i][start : start+len(sums)]
+		// Dynamic programming. Keep the previous frame's left neighbour
+		// while overwriting the scores from left to right.
+		left := sums[0]
+		for k, v := range sums[:] {
+			right := sums[min(k+1, len(sums)-1)]
+			sums[k] = max(v, max(left, right)-1) + row[k]
+			left = v
+		}
+	}
+	return float64(slices.Max(sums[:])) / math.Sqrt(float64(len(weight)))
+}
+
 // Erase removes a sound that was matched in a band, with the harmonics and
 // subharmonics that folding leaves of it, so another flight cannot claim it. It
 // is for ridges that are not thinned.

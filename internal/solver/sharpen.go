@@ -85,5 +85,5 @@ func Sharpen(ctx context.Context, clip sound.Clip, a Answer, tracks []flights.Tr
 		return a, ctx.Err()
 	}
 	a.Took += time.Since(began)
-	return conclude(guesses, a)
+	return s.finish(guesses, a, fine, air, &bufs[0])
 }
