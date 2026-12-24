@@ -654,6 +654,9 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 		total += float64(matchScore(top.score, s.detect(top.f), len(out) == 0))
 		out = append(out, top)
 		left = slices.DeleteFunc(left, func(f *flight) bool { return f == top.f || twins(f, top.f) })
+		if len(left) == 0 {
+			break
+		}
 		if !own {
 			r, own = sheets{r.hum.Clone(), r.tone.Clone()}, true
 		}
@@ -736,6 +739,9 @@ func (s *search) climb(r sheets, at geo.LatLon, in []found, steps []float64, b *
 			moved := false
 			for dy := -2.0; dy <= 2; dy++ {
 				for dx := -2.0; dx <= 2; dx++ {
+					if dx == 0 && dy == 0 { // already scored at the centre
+						continue
+					}
 					p := fr.LatLon(dx*step, dy*step)
 					if v := sum(p); v > best {
 						best, at, moved = v, p, true

@@ -138,10 +138,15 @@ func (p *Path) Hear(at Vec, t0, step float64, air *Air, out []Heard) {
 	end := p.End()
 	pos, _ := p.At(t0)
 	delay, trend := pos.sub(at).norm()/340, 0.0
+	// The listener stays put and level flight often repeats the same
+	// altitude for many frames. Reuse only exact height matches.
+	height := math.NaN()
+	var speed, k float64
+	var wind Vec
 	for i := range out {
 		t := t0 + float64(i)*step
-		var v, to, wind Vec
-		var c, r float64
+		var v, to Vec
+		var r float64
 		// Each pass shrinks the error by the aircraft's Mach number, and going
 		// on as over the last moments is already close.
 		last, passes := delay, 2
@@ -152,13 +157,16 @@ func (p *Path) Hear(at Vec, t0, step float64, air *Air, out []Heard) {
 		for range passes {
 			var q Vec
 			q, v = p.At(t - delay)
-			c, wind = air.between(at.Z, q.Z)
+			if q.Z != height {
+				height = q.Z
+				speed, wind = air.between(at.Z, height)
+				k = speed*speed - wind.dot(wind)
+			}
 			// Seen from the moving air, the sound goes straight to where the
 			// listener will have drifted to: |to - wind*delay| = c*delay.
 			to = at.sub(q)
 			r = to.norm()
 			w := wind.dot(to)
-			k := c*c - wind.dot(wind)
 			delay = (math.Sqrt(w*w+k*r*r) - w) / k
 		}
 		if i > 0 {
@@ -167,7 +175,7 @@ func (p *Path) Hear(at Vec, t0, step float64, air *Air, out []Heard) {
 		e := t - delay
 		n := to.sub(Vec{wind.X * delay, wind.Y * delay, 0})
 		distance := max(n.norm(), 1)
-		c += n.dot(wind) / distance
+		c := speed + n.dot(wind)/distance
 		out[i] = Heard{c / (c - n.dot(v)/distance), max(r, 1), e >= p.Start && e <= end}
 	}
 }
