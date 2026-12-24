@@ -75,8 +75,9 @@ Delete the folder to be rid of it. Within six hours,
   are less exact.
 - `internal/sound` models the Doppler curve a spot hears, simulates recordings,
   and measures spectrograms.
-- `internal/solver` tries about 600,000 spots on a 200 m grid around every
-  propeller aircraft and a 300 m grid around every low jet, then refines the best
+- `internal/solver` samples a 400 m grid around each propeller aircraft and
+  a 600 m grid around each low jet. It halves the spacing around promising
+  matches and checks isolated boundary cells, then refines the best
   against all flights at once. Propellers are found by a low hum with harmonics,
   jets by a lone note between 220 and 640 Hz, which only some of them make.
 - When the time is not known to the second, or the whole world is searched, the
@@ -191,6 +192,64 @@ The solver was improved while working with these three, so expect worse of other
 phones by Praveen Pathak (CC BY 4.0), each of one propeller aircraft or small jet
 near Livermore, California.
 
+#### Latest results with archived traffic
+
+For the 17 public May 17 recordings at their published times, the regional
+solver found a place within 1 km and the right aircraft somewhere in the
+five guesses on every recording. **Two first choices were still over 13 km
+off.** The full-track search uses the regional day archive. The desktop
+normally starts with rough tracks unless it already has that day.
+
+| Historical weather, ±5 s | Right aircraft first | First ≤100 m | First ≤500 m | First ≤1 km | Any ≤100 m | Any ≤500 m | Any ≤1 km |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Geoguesser 501bead, full tracks | 15 | 8 | 15 | 15 | 9 | 16 | 17 |
+| Geoguesser 501bead, rough tracks first | 14 | 6 | 14 | 14 | 8 | 15 | 16 |
+| [Dopplergeist e61260e, published](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/LIVERMORE.md) | 14 | 3 | 9 | 12 | 14 | 15 | 16 |
+
+“Any” counts up to five places here. Dopplergeist sometimes lists more.
+The closest alternatives are correlated and the programs use different
+confidence rules. Since 68fc782 the refinement stays inside the requested
+±5 seconds. Earlier versions could move up to two seconds farther.
+
+- R17 gained a place 64 m away by checking directly under the aircraft.
+- R36 had many plausible flights. Where a secondary aircraft has two
+  guesses, the solver can instead use one slot for another strong match.
+  Its changing pitch must predict alternating five-second blocks better
+  than a constant pitch in both directions. This put the correct aircraft
+  fifth, 694 m away. The same improvement did not hold with shifted times.
+- R57 had no aircraft reports for the correct flight during the clip.
+  Two reports 138 seconds apart bracketed it. The solver checked a
+  constant-velocity path between them and found two plausible sides,
+  482 m and 4.4 km away. These guesses are marked as interpolated.
+  Only gaps up to three minutes with compatible endpoint velocities
+  qualify. Inferred passes cannot win first place or take more than two
+  alternative slots. A turn inside the gap could invalidate both places.
+
+The five other public days with rough tracks first kept 13/22 correct
+first aircraft, 13/22 first locations and 18/22 listed locations within
+1 km. The six simulated New York rounds described below kept 2/6 first
+within 1 km. With full tracks, shifting the May 17 times three seconds
+early or late gave 10 and 11 first places within 1 km and 15 and 16
+anywhere in the list. Seasonal air gave 11 first and 16 anywhere.
+These small sets were used in development. None measures accuracy on
+unseen recordings.
+
+#### Desktop speed
+
+The same 18-clip full-track command (including R60) took 30.21 s at
+4d636cd and a median **5.68 s** at 501bead, a **5.3×** speedup. The three
+runs took 5.57, 5.90 and 5.68 s with seven workers. With the old four-worker
+limit it took 7.22 and 7.37 s, about 4.1× faster. Both worker counts
+returned the same printed guesses. The default leaves one logical CPU
+free and caps workers at eight. Set `GEOGUESSER_WORKERS=4` to lower it.
+
+These are elapsed CLI times on a Core Ultra 7 256V, Linux amd64, Go 1.27.5,
+with the same cached archive and replayed historical weather responses,
+excluding builds and downloads. There is no same-machine speed comparison
+with Dopplergeist. The staged search can overlook an isolated peak.
+With rough tracks or longer recordings, the solver keeps weak candidates
+for refinement because the initial score can be misleading.
+
 #### Alternative locations and aircraft identification
 
 In a regional search, two strong single-aircraft matches can be close in
@@ -235,8 +294,8 @@ An unanswered case counts as a miss.
 With full tracks, the new check moved R38 from 6,644 m off to 168 m.
 It was already among the alternatives, so this improved the first place
 without changing how many recordings had a nearby place in the list.
-R36 still put the right aircraft outside the top five. For R57 the
-archive supplied only three points for the aircraft, all after the clip.
+At 651b25d, R36 put the right aircraft outside the top five. For R57 the
+old time window supplied only three points for the aircraft, all after the clip.
 
 | 17 cases | Right aircraft first | Any within 100 m | Any within 500 m | Any within 1 km |
 |---|---|---|---|---|
@@ -280,7 +339,8 @@ see different gains. We have no same-machine timing for Dopplergeist.
 The solver shares one analysis across search passes, reuses resampling
 filters and skips previously visited grid cells in groups of 64. On amd64
 with AVX it accumulates eight pitches at once. Other CPUs use the scalar
-implementation. Neither the grid spacing nor the pitch resolution changed.
+implementation. That version still used a uniform grid. The later staged search keeps
+the same final pitch resolution.
 
 #### Seasonal air
 
