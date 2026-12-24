@@ -31,6 +31,7 @@ func phoneBench(args []string) error {
 	late := fs.Float64("late", 0, "seconds to state the time wrong by")
 	day := fs.String("day", "2026-05-17", "day to use")
 	all := fs.Bool("all", false, "list the other places too")
+	useWeather := fs.Bool("weather", true, "use historical weather instead of seasonal air")
 	quick := fs.Bool("quick", false, "rule out most aircraft by rough positions first, as the app does")
 	only := fs.String("only", "", "part of the name of the ones to use")
 	fs.Parse(args)
@@ -58,9 +59,12 @@ func phoneBench(args []string) error {
 	if err != nil {
 		return err
 	}
-	wx, err := weather.Fetch(ctx, from, from.Add(24*time.Hour))
-	if err != nil {
-		return err
+	var wx *weather.Weather
+	if *useWeather {
+		wx, err = weather.Fetch(ctx, from, from.Add(24*time.Hour))
+		if err != nil {
+			return err
+		}
 	}
 	for _, row := range rows[1:] {
 		name := field(row, "case")
@@ -99,15 +103,15 @@ func phoneBench(args []string) error {
 		for _, g := range a.Others {
 			near = min(near, geo.Distance(g.Spot, spot))
 		}
-		right := slices.ContainsFunc(a.Matches, func(m solver.Match) bool { return strings.EqualFold(m.Name, reg) })
-		fmt.Printf("%-11s %6.0f m off, any listed %5.0f m, right aircraft %-5v doubtful %-5v score %.1f clear %.1f in %s:", name, geo.Distance(a.Spot, spot), near, right, a.Doubtful(), a.Score, a.Clear, a.Took.Round(100*time.Millisecond))
+		right := strings.EqualFold(a.Matches[0].Name, reg)
+		fmt.Printf("%-11s %6.0f m off, any listed %5.0f m, first call sign matches %-5v doubtful %-5v score %.1f clear %.1f in %s:", name, geo.Distance(a.Spot, spot), near, right, a.Doubtful(), a.Score, a.Clear, a.Took.Round(100*time.Millisecond))
 		for _, m := range a.Matches {
-			fmt.Printf(" %s %.0f Hz (%.1f) from %.1f km", m.Name, m.Pitch, m.Score, m.Near/1000)
+			fmt.Printf(" %s [%06x] %.0f Hz (%.1f) from %.1f km", m.Name, m.Hex, m.Pitch, m.Score, m.Near/1000)
 		}
 		fmt.Println()
 		for i := 0; *all && i < len(a.Others); i++ {
 			g := a.Others[i]
-			fmt.Printf("            %6.0f m off, score %.1f: %s %.0f Hz from %.1f km\n", geo.Distance(g.Spot, spot), g.Score, g.Matches[0].Name, g.Matches[0].Pitch, g.Matches[0].Near/1000)
+			fmt.Printf("            %6.0f m off, score %.1f: %s [%06x] %.0f Hz from %.1f km\n", geo.Distance(g.Spot, spot), g.Score, g.Matches[0].Name, g.Matches[0].Hex, g.Matches[0].Pitch, g.Matches[0].Near/1000)
 		}
 	}
 	return nil
