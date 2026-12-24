@@ -62,7 +62,7 @@ func Quick(ctx context.Context, dir string, world bool, a, b float64, progress f
 		return nil, nil, err
 	}
 	return tracks, func(ctx context.Context, who []uint32, progress func(float64)) ([]Track, error) {
-		return q.exact(ctx, who, a, b, progress)
+		return q.exact(ctx, who, a, b, !world, progress)
 	}, nil
 }
 
@@ -250,7 +250,7 @@ func (q *quick) exactFile(d time.Time) string {
 }
 
 // exact gets the full tracks of some aircraft, from a to b.
-func (q *quick) exact(ctx context.Context, who []uint32, a, b float64, progress func(float64)) ([]Track, error) {
+func (q *quick) exact(ctx context.Context, who []uint32, a, b float64, bracket bool, progress func(float64)) ([]Track, error) {
 	days := daysOf(a, b)
 	var all []Track
 	for i, d := range days {
@@ -287,7 +287,7 @@ func (q *quick) exact(ctx context.Context, who []uint32, a, b float64, progress 
 			}
 		}
 	}
-	return within(all, a, b), nil
+	return cutTracks(all, a, b, bracket), nil
 }
 
 // traces reads the files of some aircraft. Any not there is left out.

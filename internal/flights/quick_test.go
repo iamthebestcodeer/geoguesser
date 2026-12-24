@@ -189,3 +189,28 @@ func addresses(l []Track) (out []uint32) {
 	}
 	return out
 }
+
+// Regional exact lookups can bracket a gap with a report on either side.
+// A worldwide lookup must keep its original strict window.
+func TestQuickExactGap(t *testing.T) {
+	ctx := context.Background()
+	q := quick{dir: t.TempDir()}
+	day := time.Unix(testDay, 0).UTC()
+	tr := Track{Hex: 123, Points: []Point{{T: testDay + 20}, {T: testDay + 150}}}
+	if err := writeDay(q.exactFile(day), []Track{tr}); err != nil {
+		t.Fatal(err)
+	}
+	for _, regional := range []bool{true, false} {
+		got, err := q.exact(ctx, []uint32{tr.Hex}, testDay+40, testDay+120, regional, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if regional {
+			if len(got) != 1 || len(got[0].Points) != 2 || got[0].Points[0].T != tr.Points[0].T || got[0].Points[1].T != tr.Points[1].T {
+				t.Fatalf("missing gap endpoints: %+v", got)
+			}
+		} else if len(got) != 0 {
+			t.Fatalf("unexpected global track: %+v", got)
+		}
+	}
+}
