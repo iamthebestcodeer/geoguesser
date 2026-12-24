@@ -101,19 +101,32 @@ func (a *Air) Off(temperature, windE, windN float64) *Air {
 	return b
 }
 
+// column holds the integrals up to a height. A listener uses the same
+// lower endpoint for every sample and every iteration of the delay.
+type column struct{ z, c, e, n float64 }
+
+func (a *Air) column(z float64) column {
+	i := int(z / airStep)
+	f := z/airStep - float64(i)
+	return column{z, lerp(a.speed[i], a.speed[i+1], f), lerp(a.windE[i], a.windE[i+1], f), lerp(a.windN[i], a.windN[i+1], f)}
+}
+
+func (a *Air) listener(z float64) column {
+	return a.column(min(max(z, 0), airTop-2*airStep))
+}
+
+func (a *Air) above(lo column, z float64) (float64, Vec) {
+	z = max(z, 0)
+	if z-lo.z < airStep {
+		z = lo.z + airStep
+	}
+	z = min(z, airTop-airStep)
+	hi := a.column(z)
+	d := hi.z - lo.z
+	return (hi.c - lo.c) / d, Vec{(hi.e - lo.e) / d, (hi.n - lo.n) / d, 0}
+}
+
 // between is the average speed of sound and wind from one height to another.
-func (a *Air) between(z0, z1 float64) (speed float64, wind Vec) {
-	z0, z1 = max(z0, 0), max(z1, 0)
-	if z1-z0 < airStep {
-		z1 = z0 + airStep
-	}
-	z1 = min(z1, airTop-airStep)
-	z0 = min(z0, z1-airStep)
-	at := func(t []float64, z float64) float64 {
-		i := int(z / airStep)
-		return lerp(t[i], t[i+1], z/airStep-float64(i))
-	}
-	d := z1 - z0
-	return (at(a.speed, z1) - at(a.speed, z0)) / d,
-		Vec{(at(a.windE, z1) - at(a.windE, z0)) / d, (at(a.windN, z1) - at(a.windN, z0)) / d, 0}
+func (a *Air) between(z0, z1 float64) (float64, Vec) {
+	return a.above(a.listener(z0), z1)
 }

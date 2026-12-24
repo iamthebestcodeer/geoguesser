@@ -683,26 +683,29 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 }
 
 func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
-	_, in := s.judge(r, at, b)
-	if len(in) == 0 {
-		// Too far off to recognize any on the sharp lines: start from the
-		// flight that comes closest.
-		var top found
-		for i := range s.flights {
-			f := &s.flights[i]
-			if v, p, near := s.match(r, f, at, b); v > top.score {
-				top = found{f, v, p, near}
-			}
+	// The first climb only uses one flight. Avoid erasing its harmonics
+	// and finding secondary flights until the listener has been placed.
+	var top, fallback found
+	for i := range s.flights {
+		f := &s.flights[i]
+		v, p, near := s.match(r, f, at, b)
+		if v > fallback.score {
+			fallback = found{f, v, p, near}
 		}
-		if top.f == nil {
-			return Guess{Spot: at}
+		if v >= s.detect(f) && (top.f == nil || v-s.detect(f) > top.score-s.detect(top.f)) {
+			top = found{f, v, p, near}
 		}
-		in = []found{top}
+	}
+	if top.f == nil {
+		top = fallback
+	}
+	if top.f == nil {
+		return Guess{Spot: at}
 	}
 	// Give a single pass the same final resolution as several. Two
 	// different paths can be very close in score even at 25 m spacing.
 	steps := []float64{100, 50, 25, 10}
-	at = s.climb(r, at, in[:1], steps, b)
+	at = s.climb(r, at, []found{top}, steps, b)
 	// Placed by its main flight, the spot shows which others are there too.
 	total, all := s.judge(r, at, b)
 	if len(all) > 1 {

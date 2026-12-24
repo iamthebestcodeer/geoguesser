@@ -140,6 +140,7 @@ func (p *Path) Hear(at Vec, t0, step float64, air *Air, out []Heard) {
 	delay, trend := pos.sub(at).norm()/340, 0.0
 	// The listener stays put and level flight often repeats the same
 	// altitude for many frames. Reuse only exact height matches.
+	lo := air.listener(at.Z)
 	height := math.NaN()
 	var speed, k float64
 	var wind Vec
@@ -159,7 +160,7 @@ func (p *Path) Hear(at Vec, t0, step float64, air *Air, out []Heard) {
 			q, v = p.At(t - delay)
 			if q.Z != height {
 				height = q.Z
-				speed, wind = air.between(at.Z, height)
+				speed, wind = air.above(lo, height)
 				k = speed*speed - wind.dot(wind)
 			}
 			// Seen from the moving air, the sound goes straight to where the
