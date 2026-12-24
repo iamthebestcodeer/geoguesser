@@ -301,6 +301,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 		if refined != nil {
 			tracks = refined
 		}
+		out = rec.clockFits(out, tracks, terrain, air)
 		out = rec.passAlternatives(out, tracks, terrain, air)
 		if len(confirmed) > 0 {
 			out = rec.gapAlternatives(ctx, out, confirmed, terrain, air)
