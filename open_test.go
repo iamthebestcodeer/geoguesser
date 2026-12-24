@@ -28,6 +28,8 @@ func TestMadeAt(t *testing.T) {
 		return at
 	}
 	for name, want := range map[string]time.Time{
+		"field_2023-04-12T22-45-03.018Z.wav":        time.Date(2023, 4, 12, 22, 45, 3, 18000000, time.UTC),
+		"field_2023-04-12T22-45-03-06:00.wav":       time.Date(2023, 4, 13, 4, 45, 3, 0, time.UTC),
 		"20240408_180900.WAV":                       local("2024-04-08 18:09:00"),
 		"Recording 2026-12-23 at 14.05.33.m4a":      local("2026-12-23 14:05:33"),
 		"PXL_20261223_190533123.mp4":                time.Date(2026, 12, 23, 19, 5, 33, 123000000, time.UTC),

@@ -104,13 +104,17 @@ var inName = regexp.MustCompile(`(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)[-_ T.]*(?
 
 // Prefer explicit offsets to the computer's local zone. Require a full
 // timestamp so a numeric file counter cannot turn into a time zone.
-var zonedName = regexp.MustCompile(`20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[.]\d{1,9})?(?:Z|[+-]\d{2}:\d{2})(?:$|[._ ])`)
+var zonedName = regexp.MustCompile(`20\d{2}-\d{2}-\d{2}T\d{2}[:-]\d{2}[:-]\d{2}(?:[.]\d{1,9})?(?:Z|[+-]\d{2}:\d{2})(?:$|[._ ])`)
 var pixelName = regexp.MustCompile(`^PXL_(\d{8}_\d{9})(?:$|[._ ])`)
 
 // madeAt guesses when a file's recording began, and says what from.
 func madeAt(name string, length time.Duration) (time.Time, string) {
 	base := filepath.Base(name)
 	if m := zonedName.FindString(base); m != "" {
+		// Portable file names often replace the time colons with dashes.
+		if m[13] == '-' && m[16] == '-' {
+			m = m[:13] + ":" + m[14:16] + ":" + m[17:]
+		}
 		if t, err := time.Parse(time.RFC3339Nano, strings.TrimRight(m, "._ ")); err == nil {
 			return t.Local(), "the file's name"
 		}
