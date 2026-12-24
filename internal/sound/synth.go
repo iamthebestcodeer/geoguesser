@@ -3,11 +3,22 @@ package sound
 import (
 	"math"
 	"math/rand/v2"
+	"os"
 	"runtime"
+	"strconv"
 )
 
-// workers is at most four, to leave the rest of the computer alone.
-var workers = min(4, max(1, runtime.GOMAXPROCS(0)-1))
+// Leave a processor for the desktop. Bound scratch memory on large
+// machines, and let users lower the limit for background work.
+var workers = workerCount(runtime.GOMAXPROCS(0), os.Getenv("GEOGUESSER_WORKERS"))
+
+func workerCount(cpus int, limit string) int {
+	n := min(8, max(1, cpus-1))
+	if v, err := strconv.Atoi(limit); err == nil && v > 0 {
+		return min(n, v)
+	}
+	return n
+}
 
 // Workers is how many goroutines Parallel uses.
 func Workers() int { return workers }

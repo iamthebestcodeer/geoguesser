@@ -231,3 +231,15 @@ func TestSlidingLevels(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerLimit(t *testing.T) {
+	for _, tc := range []struct {
+		cpus  int
+		limit string
+		want  int
+	}{{1, "", 1}, {8, "", 7}, {8, "4", 4}, {8, "0", 7}, {8, "bad", 7}, {64, "128", 8}} {
+		if n := workerCount(tc.cpus, tc.limit); n != tc.want {
+			t.Fatalf("%+v: got %d workers", tc, n)
+		}
+	}
+}
