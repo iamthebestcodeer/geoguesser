@@ -42,10 +42,11 @@ func (a Answer) Heard() []uint32 {
 // Sharpen goes over the best guesses of an answer once more, with better tracks than
 // they were found by. Which aircraft it can have been, and from where, rough ones
 // tell; which of those fits best, they may not.
-func Sharpen(ctx context.Context, clip sound.Clip, a Answer, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+func (rec *Recording) Sharpen(ctx context.Context, a Answer, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+	clip := rec.Clip
 	began := time.Now()
-	spec := sound.Analyze(clip)
-	s := &search{start: spec.Start, frames: len(spec.Frames), terrain: terrain}
+	rec.measure()
+	s := &search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain}
 	if s.frames == 0 {
 		return a, errors.New("the recording is too short")
 	}
@@ -54,7 +55,7 @@ func Sharpen(ctx context.Context, clip sound.Clip, a Answer, tracks []flights.Tr
 			s.fly(t, p, clip, air)
 		}
 	}
-	fine := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	fine := rec.fine
 	bufs := make([]buffers, sound.Workers())
 	for i := range bufs {
 		bufs[i] = buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}

@@ -128,6 +128,22 @@ type flight struct {
 	either bool // whether it is looked for as the other too
 }
 
+// Recording shares immutable measurements between the wide search, grid
+// search and track refinements of one solve. Use its methods sequentially.
+type Recording struct {
+	Clip         sound.Clip
+	fine, coarse sheets
+}
+
+func (rec *Recording) measure() {
+	if rec.fine.hum != nil {
+		return
+	}
+	spec := sound.Analyze(rec.Clip)
+	rec.coarse = sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
+	rec.fine = sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+}
+
 // sheets are the recording's ridges for each kind of sound.
 type sheets struct{ hum, tone *sound.Ridges }
 
@@ -179,12 +195,13 @@ type buffers struct {
 // more slack than Sure, the first goes by the time stated, and is left out where a
 // long clip's aircraft settle time and place between them.
 func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
-	return SolveRough(ctx, clip, slack, tracks, func(a Answer) (Answer, error) { return a, nil }, terrain, air, progress)
+	return (&Recording{Clip: clip}).SolveRough(ctx, slack, tracks, func(a Answer) (Answer, error) { return a, nil }, terrain, air, progress)
 }
 
 // SolveRough is Solve with tracks that are not exact. sharpen is to get better ones
 // of the aircraft that an answer is about, and pass the answer through Sharpen.
-func SolveRough(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, sharpen func(Answer) (Answer, error), terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []flights.Track, sharpen func(Answer) (Answer, error), terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+	clip := rec.Clip
 	began := time.Now()
 	if progress == nil {
 		progress = func(float64) {}
@@ -194,7 +211,7 @@ func SolveRough(ctx context.Context, clip sound.Clip, slack float64, tracks []fl
 	if slack > Sure {
 		share = 0.6
 	}
-	a, err := SolveWide(ctx, clip, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
+	a, err := rec.SolveWide(ctx, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
 	if err == nil {
 		a, err = sharpen(a)
 	}
@@ -204,7 +221,7 @@ func SolveRough(ctx context.Context, clip sound.Clip, slack float64, tracks []fl
 	if slack > Sure && (slack > stated || err == nil && clip.Duration() > short && a.Flights() > 1 && !a.Tied()) {
 		return a, err
 	}
-	b, err := byGrid(ctx, clip, slack, tracks, terrain, air, func(f float64) { progress(share + (1-share)*f) })
+	b, err := rec.byGrid(ctx, slack, tracks, terrain, air, func(f float64) { progress(share + (1-share)*f) })
 	if err == nil {
 		b, err = sharpen(b)
 	}
@@ -230,11 +247,12 @@ func SolveRough(ctx context.Context, clip sound.Clip, slack float64, tracks []fl
 }
 
 // byGrid tries a grid of spots around every flight.
-func byGrid(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+func (rec *Recording) byGrid(ctx context.Context, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+	clip := rec.Clip
 	began := time.Now()
-	spec := sound.Analyze(clip)
+	rec.measure()
 	s := &search{
-		start: spec.Start, frames: len(spec.Frames), terrain: terrain,
+		start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain,
 		detectHum: leastDetect, detectTone: leastDetect,
 	}
 	if s.frames == 0 {
@@ -262,7 +280,7 @@ func byGrid(ctx context.Context, clip sound.Clip, slack float64, tracks []flight
 
 	// First every spot on a coarse grid around each flight, with lines widened
 	// to forgive the spacing.
-	coarse := sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
+	coarse := rec.coarse
 	best, tried := s.scan(ctx, coarse, bufs, func(f float64) { progress(0.8 * f) })
 	if ctx.Err() != nil {
 		return Answer{}, ctx.Err()
@@ -303,7 +321,7 @@ func byGrid(ctx context.Context, clip sound.Clip, slack float64, tracks []flight
 	}
 
 	// Then the promising ones closely, against every flight at once.
-	fine := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	fine := rec.fine
 	guesses := make([]Guess, len(picked))
 	var done atomic.Int64
 	sound.Parallel(len(picked), func(w, i int) {

@@ -26,6 +26,7 @@ type places struct {
 // find asks the solver, with the search that suits the round. With rough tracks it
 // finds out which aircraft it can have been, and gets the exact tracks of only those.
 func find(ctx context.Context, r game.Round, sky places, progress func(float64)) (a solver.Answer, better []flights.Track, err error) {
+	rec := solver.Recording{Clip: r.Clip}
 	sharpen := func(a solver.Answer) (solver.Answer, error) {
 		if r.Exact == nil {
 			return a, nil
@@ -45,14 +46,14 @@ func find(ctx context.Context, r game.Round, sky places, progress func(float64))
 				better[i] = exact[k]
 			}
 		}
-		return solver.Sharpen(ctx, r.Clip, a, better, sky.terrain, sky.air, func(float64) {})
+		return rec.Sharpen(ctx, a, better, sky.terrain, sky.air, func(float64) {})
 	}
 	if !r.World {
-		a, err = solver.SolveRough(ctx, r.Clip, r.Slack, r.Tracks, sharpen, sky.terrain, sky.air, progress)
+		a, err = rec.SolveRough(ctx, r.Slack, r.Tracks, sharpen, sky.terrain, sky.air, progress)
 		return a, better, err
 	}
 	// The weather of everywhere is only fetched for the few places left.
-	a, err = solver.SolveWide(ctx, r.Clip, r.Slack, r.Tracks, geo.World, sky.terrain, (*weather.Weather)(nil).Air, sky.air, progress)
+	a, err = rec.SolveWide(ctx, r.Slack, r.Tracks, geo.World, sky.terrain, (*weather.Weather)(nil).Air, sky.air, progress)
 	if err == nil {
 		a, err = sharpen(a)
 	}

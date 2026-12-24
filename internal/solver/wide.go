@@ -184,6 +184,12 @@ type vote struct {
 // whole world's will do. rough tells the air for the first search, without waiting; air may
 // take its time, for it is asked for few places.
 func SolveWide(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, area geo.Box, terrain *geo.Terrain, rough, air AirAt, progress func(float64)) (Answer, error) {
+	return (&Recording{Clip: clip}).SolveWide(ctx, slack, tracks, area, terrain, rough, air, progress)
+}
+
+// SolveWide reuses the recording's measurements for later searches.
+func (rec *Recording) SolveWide(ctx context.Context, slack float64, tracks []flights.Track, area geo.Box, terrain *geo.Terrain, rough, air AirAt, progress func(float64)) (Answer, error) {
+	clip := rec.Clip
 	began := time.Now()
 	stage := func(name string) {
 		if os.Getenv("GEOGUESSER_TIMES") != "" {
@@ -193,8 +199,8 @@ func SolveWide(ctx context.Context, clip sound.Clip, slack float64, tracks []fli
 	if progress == nil {
 		progress = func(float64) {}
 	}
-	spec := sound.Analyze(clip)
-	s := &search{start: spec.Start, frames: len(spec.Frames), terrain: terrain, detectHum: leastDetect, detectTone: leastDetect}
+	rec.measure()
+	s := &search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain, detectHum: leastDetect, detectTone: leastDetect}
 	if s.frames == 0 {
 		return Answer{}, errors.New("the recording is too short")
 	}
@@ -203,7 +209,7 @@ func SolveWide(ctx context.Context, clip sound.Clip, slack float64, tracks []fli
 			s.fly(t, p, clip, rough)
 		}
 	}
-	coarse := sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
+	coarse := rec.coarse
 	hums, usualHum := passes(ctx, coarse.hum, humSpeeds, humDists, perHum, func(f float64) { progress(0.2 * f) })
 	tones, usualTone := passes(ctx, coarse.tone, toneSpeeds, toneDists, perTone, func(f float64) { progress(0.2 + 0.1*f) })
 	if ctx.Err() != nil {
@@ -260,7 +266,7 @@ func SolveWide(ctx context.Context, clip sound.Clip, slack float64, tracks []fli
 	stage("settled")
 	// Then what each comes to on the sharp lines, where it is, and only the best of
 	// those moved to where they fit.
-	fine := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	fine := rec.fine
 	done.Store(0)
 	sound.Parallel(len(places), func(w, i int) {
 		if ctx.Err() == nil && places[i].score > 0 {
