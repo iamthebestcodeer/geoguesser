@@ -46,7 +46,6 @@ func (rec *Recording) Sharpen(ctx context.Context, a Answer, tracks []flights.Tr
 	clip := rec.Clip
 	began := time.Now()
 	rec.measure()
-	rec.exact = tracks
 	s := &search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain}
 	if s.frames == 0 {
 		return a, errors.New("the recording is too short")
@@ -88,4 +87,68 @@ func (rec *Recording) Sharpen(ctx context.Context, a Answer, tracks []flights.Tr
 	}
 	a.Took += time.Since(began)
 	return s.finish(guesses, a, fine, air, &bufs[0])
+}
+
+// roughCandidates screens regional flights before fine localization.
+func (rec *Recording) roughCandidates(ctx context.Context, tracks []flights.Track, terrain *geo.Terrain, air AirAt) ([]uint32, int) {
+	rec.measure()
+	r := rec.coarse
+	if len(r.hum.Frames) == 0 {
+		return nil, 0
+	}
+	s := search{start: r.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain}
+	for _, t := range tracks {
+		for _, p := range sound.Paths(t.Points) {
+			s.fly(t, p, rec.Clip, air)
+		}
+	}
+	bufs := make([]buffers, sound.Workers())
+	for i := range bufs {
+		bufs[i] = buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	}
+	// Use the same sparse lattice as the first grid pass. Each flight
+	// gets one vote, regardless of how many distinct places fit it.
+	type peak struct {
+		hex   uint32
+		score float32
+		tried int
+	}
+	peaks := make([]peak, len(s.flights))
+	sound.Parallel(len(peaks), func(w, i int) {
+		if ctx.Err() != nil {
+			return
+		}
+		f := &s.flights[i]
+		grid := coarseGrid
+		if f.tone {
+			grid = toneGrid
+		}
+		best := peak{hex: f.track.Hex}
+		s.grid(f, func(x, y float64) {
+			if int(x/grid)%2 != 0 || int(y/grid)%2 != 0 || ctx.Err() != nil {
+				return
+			}
+			score, _, _ := s.match(r, f, f.path.Frame.LatLon(x, y), &bufs[w])
+			best.score = max(best.score, score)
+			best.tried++
+		})
+		peaks[i] = best
+	})
+	slices.SortStableFunc(peaks, func(x, y peak) int { return cmp(float64(y.score), float64(x.score)) })
+	// Include peaks down to half the leading amplitude, as for the
+	// fine grid. Never ask for more tracks than the usual shortlist.
+	var ids []uint32
+	tried := 0
+	for _, p := range peaks {
+		tried += p.tried
+	}
+	for _, p := range peaks {
+		if p.score < max(leastDetect, peaks[0].score/2) || len(ids) == sharpened {
+			break
+		}
+		if !slices.Contains(ids, p.hex) {
+			ids = append(ids, p.hex)
+		}
+	}
+	return ids, tried
 }

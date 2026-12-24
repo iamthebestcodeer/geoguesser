@@ -136,7 +136,6 @@ type Recording struct {
 	spec         *sound.Spectrogram
 	Clip         sound.Clip
 	fine, coarse sheets
-	exact        []flights.Track
 }
 
 func (rec *Recording) measure() {
@@ -212,23 +211,61 @@ func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights
 	return (&Recording{Clip: clip}).SolveRough(ctx, slack, tracks, nil, terrain, air, progress)
 }
 
-// SolveRough is Solve with tracks that are not exact. sharpen is to get better ones
-// of the aircraft that an answer is about, and pass the answer through Sharpen.
-// Use nil when the tracks are already exact.
-func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []flights.Track, sharpen func(Answer) (Answer, error), terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
-	rec.exact = nil
+// TrackLookup replaces the requested rough flights. It returns the merged
+// traffic and the confirmed subset, or nil slices when unavailable.
+type TrackLookup func(ids []uint32) (merged, confirmed []flights.Track, err error)
+
+// SolveRough uses a regional shortlist to fetch detailed tracks. Pass nil
+// when all tracks are already exact.
+func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []flights.Track, fetch TrackLookup, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
 	clip := rec.Clip
 	began := time.Now()
 	if progress == nil {
 		progress = func(float64) {}
 	}
 	slack = max(slack, unsure)
+	screened := 0
+	confirmed := tracks
+	if fetch != nil {
+		confirmed = nil
+		// When time is known, screen aircraft before choosing any locations.
+		// A coarse track can put the best local peak on the wrong side of a
+		// pass. Re-climbing from that spot alone may never find the other peak.
+		if slack <= Sure && clip.Duration() <= 2*passReach {
+			ids, n := rec.roughCandidates(ctx, tracks, terrain, air)
+			screened = n
+			if ctx.Err() != nil {
+				return Answer{}, ctx.Err()
+			}
+			if len(ids) > 0 {
+				merged, exact, err := fetch(ids)
+				if err != nil {
+					return Answer{}, err
+				}
+				if len(merged) > 0 {
+					tracks, confirmed = merged, exact
+				}
+				fetch = nil
+			}
+		}
+	}
+	// With a wider clock search or longer clip, use the guesses themselves
+	// to identify the flights worth fetching, as in the worldwide search.
+	var refined []flights.Track
+	sharpen := func(a Answer) (Answer, error) {
+		merged, _, err := fetch(a.Heard())
+		if err != nil || len(merged) == 0 {
+			return a, err
+		}
+		refined = merged
+		return rec.Sharpen(ctx, a, merged, terrain, air, func(float64) {})
+	}
 	share := 0.2
 	if slack > Sure {
 		share = 0.6
 	}
 	a, err := rec.SolveWide(ctx, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
-	if err == nil && sharpen != nil {
+	if err == nil && fetch != nil {
 		a, err = sharpen(a)
 	}
 	if err != nil && !errors.Is(err, ErrNothing) {
@@ -237,8 +274,8 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	if slack > Sure && (slack > stated || err == nil && clip.Duration() > short && a.Flights() > 1 && !a.Tied()) {
 		return a, err
 	}
-	b, err := rec.byGrid(ctx, slack, tracks, sharpen != nil, terrain, air, func(f float64) { progress(share + (1-share)*f) })
-	if err == nil && sharpen != nil {
+	b, err := rec.byGrid(ctx, slack, tracks, fetch != nil || len(confirmed) == 0, terrain, air, func(f float64) { progress(share + (1-share)*f) })
+	if err == nil && fetch != nil {
 		b, err = sharpen(b)
 	}
 	if err != nil && !errors.Is(err, ErrNothing) {
@@ -255,18 +292,18 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 		}
 		all = append(all, g)
 	}
-	out, err := conclude(all, Answer{Took: time.Since(began), Tried: a.Tried + b.Tried, Slack: slack})
+	out, err := conclude(all, Answer{Took: time.Since(began), Tried: screened + a.Tried + b.Tried, Slack: slack})
 	if err != nil {
 		return out, err
 	}
 	out, err = out.comparePasses()
 	if err == nil {
-		if rec.exact != nil {
-			tracks = rec.exact
+		if refined != nil {
+			tracks = refined
 		}
 		out = rec.passAlternatives(out, tracks, terrain, air)
-		if sharpen == nil {
-			out = rec.gapAlternatives(ctx, out, tracks, terrain, air)
+		if len(confirmed) > 0 {
+			out = rec.gapAlternatives(ctx, out, confirmed, terrain, air)
 		}
 		out = rec.driftAlternative(out, tracks, terrain, air)
 		out = rec.partialAlternatives(out, tracks, terrain, air)

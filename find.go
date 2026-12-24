@@ -31,38 +31,40 @@ func find(ctx context.Context, r game.Round, sky places, progress func(float64))
 	if rec == nil {
 		rec = &solver.Recording{Clip: r.Clip}
 	}
-	sharpen := func(a solver.Answer) (solver.Answer, error) {
-		if r.Exact == nil {
-			return a, nil
-		}
-		exact, err := r.Exact(ctx, a.Heard(), nil)
-		if err != nil {
-			if ctx.Err() == nil {
-				log.Printf("the answer rests on rough tracks: %v", err)
+	var fetch solver.TrackLookup
+	if r.Exact != nil {
+		fetch = func(ids []uint32) ([]flights.Track, []flights.Track, error) {
+			exact, err := r.Exact(ctx, ids, nil)
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Printf("the answer rests on rough tracks: %v", err)
+				}
+				return nil, nil, ctx.Err()
 			}
-			return a, ctx.Err()
-		}
-		if better == nil {
-			better = slices.Clone(r.Tracks)
-		}
-		for i, t := range better {
-			if k := slices.IndexFunc(exact, func(e flights.Track) bool { return e.Hex == t.Hex }); k >= 0 {
-				better[i] = exact[k]
+			if len(exact) == 0 {
+				return nil, nil, nil
 			}
+			if better == nil {
+				better = slices.Clone(r.Tracks)
+			}
+			for i, t := range better {
+				if k := slices.IndexFunc(exact, func(e flights.Track) bool { return e.Hex == t.Hex }); k >= 0 {
+					better[i] = exact[k]
+				}
+			}
+			return better, exact, nil
 		}
-		return rec.Sharpen(ctx, a, better, sky.terrain, sky.air, func(float64) {})
 	}
 	if !r.World {
-		if r.Exact == nil {
-			sharpen = nil
-		}
-		a, err = rec.SolveRough(ctx, r.Slack, r.Tracks, sharpen, sky.terrain, sky.air, progress)
+		a, err = rec.SolveRough(ctx, r.Slack, r.Tracks, fetch, sky.terrain, sky.air, progress)
 		return a, better, err
 	}
 	// The weather of everywhere is only fetched for the few places left.
 	a, err = rec.SolveWide(ctx, r.Slack, r.Tracks, geo.World, sky.terrain, (*weather.Weather)(nil).Air, sky.air, progress)
-	if err == nil {
-		a, err = sharpen(a)
+	if err == nil && fetch != nil {
+		if _, _, err = fetch(a.Heard()); err == nil && better != nil {
+			a, err = rec.Sharpen(ctx, a, better, sky.terrain, sky.air, func(float64) {})
+		}
 	}
 	return a, better, err
 }
