@@ -177,6 +177,7 @@ func (q *quick) rough(ctx context.Context, box geo.Box, a, b float64, progress f
 		file string
 	}
 	var halves, need []half
+	var days []time.Time
 	var total, done atomic.Int64
 	all := &rough{box: box, from: a, to: b, seen: map[uint32][]seen{}, name: map[uint32]string{}}
 	for n := int64(math.Floor(a / halfHour)); float64(n*halfHour) <= b; n++ {
@@ -188,17 +189,11 @@ func (q *quick) rough(ctx context.Context, box geo.Box, a, b float64, progress f
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", h.day.Format(time.DateOnly), err)
 		}
-		if r.heats == nil || r.folders == nil {
-			if err = r.findHeats(ctx); err == nil {
-				err = r.findFolders(ctx)
-			}
-			if err != nil {
-				return nil, err
-			}
-			q.save(h.day, r)
+		if err = r.findHeats(ctx); err != nil {
+			return nil, err
 		}
 		if len(halves) == 0 || h.slot == 0 {
-			all.above = append(all.above, r.above...)
+			days = append(days, h.day)
 		}
 		halves = append(halves, h)
 		now := time.Now()
@@ -210,40 +205,66 @@ func (q *quick) rough(ctx context.Context, box geo.Box, a, b float64, progress f
 			total.Add(r.heats[h.slot].size)
 		}
 	}
-	err := each(ctx, len(need), func(ctx context.Context, i int) error {
-		r, err := q.day(ctx, need[i].day)
-		if err != nil {
-			return err
-		}
-		h := r.heats[need[i].slot]
-		raw, err := r.read(ctx, h.at, h.size, func(n int) {
-			if progress != nil {
-				progress(float64(done.Add(int64(n))) / float64(total.Load()))
+	// Locating aircraft folders and decoding the half hours both need
+	// the archive layout, but neither needs the other's results. Altitude
+	// corrections are applied only when we turn the observations into tracks.
+	err := each(ctx, 2, func(ctx context.Context, job int) error {
+		if job == 0 {
+			for _, d := range days {
+				r, err := q.day(ctx, d)
+				if err != nil {
+					return err
+				}
+				if r.folders == nil {
+					if err := r.findFolders(ctx); err != nil {
+						return err
+					}
+					q.save(d, r)
+				}
+				all.above = append(all.above, r.above...)
 			}
+			return nil
+		}
+		err := each(ctx, len(need), func(ctx context.Context, i int) error {
+			r, err := q.day(ctx, need[i].day)
+			if err != nil {
+				return err
+			}
+			h := r.heats[need[i].slot]
+			raw, err := r.read(ctx, h.at, h.size, func(n int) {
+				if progress != nil {
+					progress(float64(done.Add(int64(n))) / float64(total.Load()))
+				}
+			})
+			if err != nil {
+				return err
+			}
+			return put(need[i].file, raw)
 		})
 		if err != nil {
 			return err
 		}
-		return put(need[i].file, raw)
+		keepNewest(q.dir, "*.heat", heatsKept)
+		for _, h := range halves {
+			raw, err := os.ReadFile(h.file)
+			if err == nil {
+				err = all.add(raw, h.file+".region")
+			}
+			if err != nil {
+				// Begin anew the next time, in case the archive was changed.
+				os.Remove(h.file)
+				os.Remove(q.layoutFile(h.day))
+				return err
+			}
+		}
+		if box != geo.World {
+			keepNewest(q.dir, "*.heat.region", heatsKept)
+		}
+
+		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	keepNewest(q.dir, "*.heat", heatsKept)
-	for _, h := range halves {
-		raw, err := os.ReadFile(h.file)
-		if err == nil {
-			err = all.add(raw, h.file+".region")
-		}
-		if err != nil {
-			// Begin anew the next time, in case the archive was changed.
-			os.Remove(h.file)
-			os.Remove(q.layoutFile(h.day))
-			return nil, err
-		}
-	}
-	if box != geo.World {
-		keepNewest(q.dir, "*.heat.region", heatsKept)
 	}
 	return all.tracks(), ctx.Err()
 }
@@ -335,6 +356,7 @@ func (r *remote) fromFolder(ctx context.Context, name string, who []uint32) ([]t
 	const lot = 2 << 20
 	var b []byte // from the place at on
 	at := from
+	entered := false
 	for at < to && len(want) > 0 {
 		e, ok := header(b, at)
 		if !ok && len(b) < tarBlock || ok && int64(len(b)) < e.next()-at && want[filepath.Base(e.name)] {
@@ -350,6 +372,12 @@ func (r *remote) fromFolder(ctx context.Context, name string, who []uint32) ([]t
 		}
 		if !ok {
 			return out, errors.New("flight archive: it is not laid out as expected")
+		}
+		if folder := e.folder(); folder != "" {
+			if entered && folder != name {
+				break
+			}
+			entered = folder == name
 		}
 		if base := filepath.Base(e.name); want[base] {
 			delete(want, base)

@@ -359,26 +359,24 @@ func (r *remote) folder(ctx context.Context, name string) (from, to int64, err e
 		j++
 	}
 	from, to = l[i-1].at, l[j].at
-	narrow := func(out, in int64) (int64, error) { // the far side of where it begins or ends
-		for max(out-in, in-out) > 1<<20 {
-			mid := (out + in) / 2
-			e, ok, err := r.first(ctx, mid)
-			if err != nil {
-				return out, err
-			}
-			if !ok || e.at >= max(out, in) {
-				break
-			}
-			if e.folder() == name {
-				in = mid
-			} else {
-				out = e.at
-			}
+	// Only find the start. The sequential reader stops as soon as it
+	// has its aircraft or sees a file in the next folder. Searching for
+	// the end here would add several serial network requests per folder.
+	inside := l[i].at
+	for inside-from > 1<<20 {
+		mid := (from + inside) / 2
+		e, ok, err := r.first(ctx, mid)
+		if err != nil {
+			return 0, 0, err
 		}
-		return out, nil
+		if !ok || e.at >= inside {
+			break
+		}
+		if e.folder() == name {
+			inside = mid
+		} else {
+			from = e.at
+		}
 	}
-	if from, err = narrow(from, l[i].at); err == nil {
-		to, err = narrow(to, l[j-1].at)
-	}
-	return from, to, err
+	return from, to, nil
 }
