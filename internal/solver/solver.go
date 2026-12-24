@@ -133,6 +133,7 @@ type flight struct {
 // Recording shares immutable measurements between the wide search, grid
 // search and track refinements of one solve. Use its methods sequentially.
 type Recording struct {
+	spec         *sound.Spectrogram
 	Clip         sound.Clip
 	fine, coarse sheets
 	exact        []flights.Track
@@ -148,6 +149,10 @@ func (rec *Recording) measure() {
 // its spectrogram and fit curves. The returned measurements are read-only.
 func (rec *Recording) Prepare() (*sound.Spectrogram, *sound.Ridges, *sound.Ridges) {
 	spec := sound.Analyze(rec.Clip)
+	rec.spec = nil
+	if rec.Clip.Duration() <= 2*passReach {
+		rec.spec = spec
+	}
 	rec.coarse = sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
 	rec.fine = sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
 	return spec, rec.fine.hum, rec.fine.tone
@@ -264,6 +269,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 			out = rec.gapAlternatives(ctx, out, tracks, terrain, air)
 		}
 		out = rec.driftAlternative(out, tracks, terrain, air)
+		out = rec.partialAlternatives(out, tracks, terrain, air)
 		out.Took = time.Since(began)
 	}
 	return out, err
