@@ -133,6 +133,7 @@ type flight struct {
 type Recording struct {
 	Clip         sound.Clip
 	fine, coarse sheets
+	exact        []flights.Track
 }
 
 func (rec *Recording) measure() {
@@ -201,6 +202,7 @@ func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights
 // SolveRough is Solve with tracks that are not exact. sharpen is to get better ones
 // of the aircraft that an answer is about, and pass the answer through Sharpen.
 func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []flights.Track, sharpen func(Answer) (Answer, error), terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+	rec.exact = nil
 	clip := rec.Clip
 	began := time.Now()
 	if progress == nil {
@@ -243,7 +245,15 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	if err != nil {
 		return out, err
 	}
-	return out.comparePasses()
+	out, err = out.comparePasses()
+	if err == nil {
+		if rec.exact != nil {
+			tracks = rec.exact
+		}
+		out = rec.clockAlternatives(out, tracks, terrain, air)
+		out.Took = time.Since(began)
+	}
+	return out, err
 }
 
 // byGrid tries a grid of spots around every flight.

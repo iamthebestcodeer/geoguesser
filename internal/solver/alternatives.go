@@ -2,8 +2,11 @@ package solver
 
 import (
 	"math"
+	"slices"
 
+	"geoguesser/internal/flights"
 	"geoguesser/internal/geo"
+	"geoguesser/internal/sound"
 )
 
 // For a high pass, the two sides can be almost indistinguishable from
@@ -78,4 +81,78 @@ func (a Answer) comparePasses() (Answer, error) {
 		}
 	}
 	return conclude(a.all, a)
+}
+
+// A single straight pass cannot separate clock error from displacement
+// along the track. Sample the centres of the two outer thirds of the
+// clock interval, reserving the centre and existing rivals first.
+func (rec *Recording) clockAlternatives(a Answer, tracks []flights.Track, terrain *geo.Terrain, air AirAt) Answer {
+	if a.Clock != 0 || a.Slack <= unsure || a.Slack > Sure || len(a.Matches) != 1 || a.Clear < Weak || len(a.Rivals()) == 4 {
+		return a
+	}
+	r := rec.fine
+	s := search{start: r.hum.Start, frames: len(r.hum.Frames), terrain: terrain, detectHum: a.usual[0], detectTone: a.usual[1]}
+	for _, t := range tracks {
+		for _, p := range sound.Paths(t.Points) {
+			if p.Near(a.Spot, 2*audible) {
+				s.fly(t, p, rec.Clip, air)
+			}
+		}
+	}
+	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	var path *sound.Path
+	var when float64
+	closest := math.Inf(1)
+	for i := range s.flights {
+		f := &s.flights[i]
+		if f.track.Hex != a.Matches[0].Hex {
+			continue
+		}
+		if _, ok := s.hear(r, f, a.Spot, &b); !ok {
+			continue
+		}
+		for j, h := range b.heard {
+			if b.weight[j] > 0 && h.Distance < closest {
+				closest = h.Distance
+				path = f.path
+				when = s.start + float64(j)*sound.FrameHop - h.Distance/340
+			}
+		}
+	}
+	if path == nil {
+		return a
+	}
+	base, _ := path.At(when)
+	frame := geo.NewFrame(a.Spot)
+	rivals := a.Rivals()
+	var extra []Guess
+	for _, clock := range []float64{-2 * a.Slack / 3, 2 * a.Slack / 3} {
+		pos, _ := path.At(when + clock)
+		at := frame.LatLon(pos.X-base.X, pos.Y-base.Y)
+		if geo.Distance(at, a.Spot) < apart/2 || slices.ContainsFunc(rivals, func(g Guess) bool { return geo.Distance(at, g.Spot) < apart/2 }) {
+			continue
+		}
+		c := s.at(clock)
+		above := air(at, c.start)
+		for i := range c.flights {
+			c.flights[i].air = above
+		}
+		score, all := c.judge(r, at, &b)
+		if score <= rivalFraction*a.Score || len(all) != 1 || all[0].f.track.Hex != a.Matches[0].Hex {
+			continue
+		}
+		g := c.guess(r, at, min(score, a.Score), all, &b)
+		g.Clock = clock
+		extra = append(extra, g)
+	}
+	if len(extra) == 0 {
+		return a
+	}
+	byScore := func(x, y Guess) int { return cmp(y.Score, x.Score) }
+	slices.SortStableFunc(extra, byScore)
+	kept := slices.Concat(rivals, extra[:min(len(extra), 4-len(rivals))])
+	slices.SortStableFunc(kept, byScore)
+	kept = append(kept, a.Others[len(rivals):]...)
+	a.Others = kept[:min(4, len(kept))]
+	return a
 }

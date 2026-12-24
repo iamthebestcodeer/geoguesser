@@ -46,6 +46,7 @@ func (rec *Recording) Sharpen(ctx context.Context, a Answer, tracks []flights.Tr
 	clip := rec.Clip
 	began := time.Now()
 	rec.measure()
+	rec.exact = tracks
 	s := &search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain}
 	if s.frames == 0 {
 		return a, errors.New("the recording is too short")

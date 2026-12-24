@@ -70,3 +70,29 @@ func TestMiddleOfHighPass(t *testing.T) {
 	}
 	t.Fatal("middle did not match the flight")
 }
+
+func TestClockAlternatives(t *testing.T) {
+	tracks := []flights.Track{leg(1, 0, 0, 90, 90, 60)}
+	rec := Recording{Clip: heardAt(tracks, center)}
+	rec.measure()
+	terrain := geo.FlatTerrain()
+	s := search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain, detectHum: leastDetect, detectTone: leastDetect}
+	s.fly(tracks[0], sound.Paths(tracks[0].Points)[0], rec.Clip, still)
+	b := buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	total, all := s.judge(rec.fine, center, &b)
+	a := Answer{Guess: s.guess(rec.fine, center, total, all, &b), Slack: 6}
+	result := rec.clockAlternatives(a, tracks, terrain, still)
+	if result.Spot != center || len(result.Rivals()) != 2 {
+		t.Fatalf("expected two supported clock alternatives: %+v", result)
+	}
+	for _, g := range result.Others {
+		want := geo.NewFrame(center).LatLon(g.Clock*90, 0)
+		if geo.Distance(g.Spot, want) > 1 || g.Score > a.Score || g.Matches[0].Hex != 1 {
+			t.Fatalf("wrong clock alternative %+v", g)
+		}
+	}
+	a.Slack = 1
+	if len(rec.clockAlternatives(a, tracks, terrain, still).Others) > 0 {
+		t.Fatal("added alternatives with a known clock")
+	}
+}
