@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -37,6 +38,7 @@ const (
 // app is the window's state. Signals and plain fields alike are touched only
 // on the UI thread; other goroutines go through post.
 type app struct {
+	overlay pinOverlay
 	prefs   preferences
 	store   *flights.Store
 	dir     string // where the last recording is kept; empty to not keep it
@@ -260,6 +262,7 @@ func (a *app) clear() {
 	}
 	a.round, a.planes, a.hum, a.tone, a.passed, a.picture = nil, nil, nil, nil, nil, nil
 	a.sky, a.skies, a.heard, a.file = nil, nil, nil, ""
+	a.overlay = pinOverlay{}
 	a.answer, a.failure = solver.Answer{}, nil
 	a.pin.Set(geo.LatLon{})
 	a.copied.Set(geo.LatLon{})
@@ -336,7 +339,20 @@ func (a *app) solve(r game.Round, rec *solver.Recording, measured time.Duration)
 	}
 	planes, hum, tone := a.planes, a.hum, a.tone
 	go func() {
+		// Worker callbacks can outpace the event loop, particularly when
+		// checking many clocks. Post at most once per displayed percent.
+		var shown atomic.Int32
 		progress := func(f float64) {
+			next := int32(min(f, 0.99) * 100)
+			for {
+				old := shown.Load()
+				if next <= old {
+					return
+				}
+				if shown.CompareAndSwap(old, next) {
+					break
+				}
+			}
 			a.post(func() {
 				if ctx.Err() == nil {
 					a.solving.Update(func(v float64) float64 { return max(v, min(f, 0.99)) })
@@ -633,15 +649,37 @@ type fit struct {
 	tone  bool // without harmonics
 }
 
+// Only the cursor moves during playback. The selected flight's complete
+// curve remains valid until the pin, weather or measured tracks change.
+// New tracks and clock corrections always arrive with new ridge pointers.
+type pinOverlay struct {
+	pin     geo.LatLon
+	hex     uint32
+	hum     *sound.Ridges
+	weather *weather.Weather
+	curve   fit
+}
+
 func (a *app) fit(pin geo.LatLon, hex uint32) (fit, bool) {
 	if a.round == nil || a.terrain == nil || hex == 0 || pin == (geo.LatLon{}) {
 		return fit{}, false
+	}
+	wx := a.roundWeather()
+	if a.skies != nil {
+		wx = a.skies.Known(pin)
+	}
+	saved := &a.overlay
+	if saved.hex == hex && saved.pin == pin && saved.hum == a.hum && saved.weather == wx {
+		return saved.curve, saved.curve.heard != nil
 	}
 	p, ok := a.plane(hex)
 	if !ok {
 		return fit{}, false
 	}
-	return fitPlane(p, pin, a.terrain, a.airOver(pin), a.hum, a.tone)
+	air := wx.Air(pin, a.round.Clip.Start+a.round.Clip.Duration()/2)
+	curve, ok := fitPlane(p, pin, a.terrain, air, a.hum, a.tone)
+	a.overlay = pinOverlay{pin, hex, a.hum, wx, curve}
+	return curve, ok
 }
 
 func (a *app) airOver(at geo.LatLon) *sound.Air {

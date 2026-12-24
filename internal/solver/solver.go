@@ -225,6 +225,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	}
 	slack = max(slack, unsure)
 	screened := 0
+	var cached screen
 	confirmed := tracks
 	if fetch != nil {
 		confirmed = nil
@@ -232,8 +233,8 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 		// A coarse track can put the best local peak on the wrong side of a
 		// pass. Re-climbing from that spot alone may never find the other peak.
 		if slack <= Sure && clip.Duration() <= 2*passReach {
-			ids, n := rec.roughCandidates(ctx, tracks, terrain, air)
-			screened = n
+			var ids []uint32
+			ids, screened, cached = rec.roughCandidates(ctx, tracks, terrain, air)
 			if ctx.Err() != nil {
 				return Answer{}, ctx.Err()
 			}
@@ -274,7 +275,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	if slack > Sure && (slack > stated || err == nil && clip.Duration() > short && a.Flights() > 1 && !a.Tied()) {
 		return a, err
 	}
-	b, err := rec.byGrid(ctx, slack, tracks, fetch != nil || len(confirmed) == 0, terrain, air, func(f float64) { progress(share + (1-share)*f) })
+	b, err := rec.byGrid(ctx, slack, tracks, cached, fetch != nil || len(confirmed) == 0, terrain, air, func(f float64) { progress(share + (1-share)*f) })
 	if err == nil && fetch != nil {
 		b, err = sharpen(b)
 	}
@@ -314,7 +315,7 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 }
 
 // byGrid tries a grid of spots around every flight.
-func (rec *Recording) byGrid(ctx context.Context, slack float64, tracks []flights.Track, rough bool, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+func (rec *Recording) byGrid(ctx context.Context, slack float64, tracks []flights.Track, cached screen, rough bool, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
 	clip := rec.Clip
 	began := time.Now()
 	rec.measure()
@@ -348,7 +349,7 @@ func (rec *Recording) byGrid(ctx context.Context, slack float64, tracks []flight
 	// First every spot on a coarse grid around each flight, with lines widened
 	// to forgive the spacing.
 	coarse := rec.coarse
-	best, tried := s.scan(ctx, coarse, bufs, func(f float64) { progress(0.8 * f) })
+	best, tried := s.scan(ctx, coarse, bufs, cached, func(f float64) { progress(0.8 * f) })
 	if ctx.Err() != nil {
 		return Answer{}, ctx.Err()
 	}
@@ -469,7 +470,7 @@ type lead struct {
 
 // scan samples a grid around each flight and returns the best
 // of each and how many it tried. It also sets what counts as recognizing one.
-func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress func(float64)) ([]lead, int) {
+func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, cached screen, progress func(float64)) ([]lead, int) {
 	type job struct {
 		f    *flight
 		x, y float64
@@ -495,9 +496,21 @@ func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress fu
 		}
 		return key{j.f, int(j.x / grid), int(j.y / grid)}
 	}
+	var current *flight
+	var saved []float32
+	var pending []int
 	for i, j := range jobs {
 		k := index(j)
 		if k.x%2 == 0 && k.y%2 == 0 {
+			if current != j.f {
+				current = j.f
+				saved = cached.scores(current)
+			}
+			if len(saved) > 0 {
+				scores[i], saved = saved[0], saved[1:]
+			} else {
+				pending = append(pending, i)
+			}
 			initial = append(initial, i)
 			coarse[k] = i
 		}
@@ -518,7 +531,7 @@ func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress fu
 			}
 		})
 	}
-	run(initial, 0)
+	run(pending, 0)
 	if ctx.Err() != nil {
 		return nil, 0
 	}
@@ -571,7 +584,7 @@ func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress fu
 			out = append(out, lead{f, o})
 		}
 	}
-	return out, len(initial) + len(follow)
+	return out, len(pending) + len(follow)
 }
 
 // fly adds a stretch of a flight to those looked for, as the kinds of sound that it

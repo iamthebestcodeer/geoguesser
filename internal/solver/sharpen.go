@@ -89,12 +89,37 @@ func (rec *Recording) Sharpen(ctx context.Context, a Answer, tracks []flights.Tr
 	return s.finish(guesses, a, fine, air, &bufs[0])
 }
 
+// A screen belongs to one recording, ground model and weather snapshot.
+// Each path has a deterministic grid order. Keep the sparse scores for
+// tracks that survive the detailed lookup unchanged.
+type screenKey struct {
+	hex   uint32
+	start float64
+	tone  bool
+}
+
+type screening struct {
+	points []flights.Point
+	scores []float32
+}
+
+type screen map[screenKey]screening
+
+func (f *flight) key() screenKey { return screenKey{f.track.Hex, f.path.Start, f.tone} }
+
+func (cached screen) scores(f *flight) []float32 {
+	if entry, ok := cached[f.key()]; ok && slices.Equal(entry.points, f.track.Points) {
+		return entry.scores
+	}
+	return nil
+}
+
 // roughCandidates screens regional flights before fine localization.
-func (rec *Recording) roughCandidates(ctx context.Context, tracks []flights.Track, terrain *geo.Terrain, air AirAt) ([]uint32, int) {
+func (rec *Recording) roughCandidates(ctx context.Context, tracks []flights.Track, terrain *geo.Terrain, air AirAt) ([]uint32, int, screen) {
 	rec.measure()
 	r := rec.coarse
 	if len(r.hum.Frames) == 0 {
-		return nil, 0
+		return nil, 0, nil
 	}
 	s := search{start: r.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain}
 	for _, t := range tracks {
@@ -114,6 +139,7 @@ func (rec *Recording) roughCandidates(ctx context.Context, tracks []flights.Trac
 		tried int
 	}
 	peaks := make([]peak, len(s.flights))
+	rows := make([][]float32, len(peaks))
 	sound.Parallel(len(peaks), func(w, i int) {
 		if ctx.Err() != nil {
 			return
@@ -129,6 +155,7 @@ func (rec *Recording) roughCandidates(ctx context.Context, tracks []flights.Trac
 				return
 			}
 			score, _, _ := s.match(r, f, f.path.Frame.LatLon(x, y), &bufs[w])
+			rows[i] = append(rows[i], score)
 			best.score = max(best.score, score)
 			best.tried++
 		})
@@ -150,5 +177,11 @@ func (rec *Recording) roughCandidates(ctx context.Context, tracks []flights.Trac
 			ids = append(ids, p.hex)
 		}
 	}
-	return ids, tried
+	cached := make(screen)
+	for i, f := range s.flights {
+		if len(rows[i]) > 0 {
+			cached[f.key()] = screening{slices.Clone(f.track.Points), rows[i]}
+		}
+	}
+	return ids, tried, cached
 }

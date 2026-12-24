@@ -61,7 +61,7 @@ func (rec *Recording) gapAlternatives(ctx context.Context, a Answer, tracks []fl
 	for i := range bufs {
 		bufs[i] = buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
 	}
-	leads, tried := s.scan(ctx, rec.coarse, bufs, func(float64) {})
+	leads, tried := s.scan(ctx, rec.coarse, bufs, nil, func(float64) {})
 	a.Tried += tried
 	s.detectHum, s.detectTone = a.usual[0], a.usual[1]
 	guesses := make([]Guess, len(leads))

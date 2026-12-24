@@ -326,7 +326,7 @@ func TestScanBetweenGridSamples(t *testing.T) {
 	}
 	all := 0
 	s.grid(&s.flights[0], func(x, y float64) { all++ })
-	leads, tried := s.scan(context.Background(), rec.coarse, bufs, func(float64) {})
+	leads, tried := s.scan(context.Background(), rec.coarse, bufs, nil, func(float64) {})
 	if tried >= all || !slices.ContainsFunc(leads, func(l lead) bool { return geo.Distance(l.at, at) < coarseGrid*1.5 }) {
 		t.Fatalf("tried %d of %d, leads %v", tried, all, leads)
 	}

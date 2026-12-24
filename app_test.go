@@ -382,3 +382,62 @@ func TestRecordNothing(t *testing.T) {
 		t.Errorf("texts %q", tt.Texts())
 	}
 }
+
+func overlayFixture() (*app, geo.LatLon) {
+	a := newApp(nil)
+	pin := geo.LatLon{Lat: 40.6, Lon: -74.3}
+	track := flights.Track{Hex: 123, Meta: flights.Meta{Type: "C172"}}
+	for i := -20; i <= 70; i += 2 {
+		track.Points = append(track.Points, flights.Point{T: 1000 + float64(i), Lat: pin.Lat + float64(i)*.0005, Lon: pin.Lon, Alt: 750, VN: 55})
+	}
+	a.planes = planesOf([]flights.Track{track})
+	a.round = &game.Round{Clip: sound.Clip{Start: 1000, Rate: 8000, Samples: make([]float32, 60*8000)}}
+	a.terrain = geo.FlatTerrain()
+	rec := solver.Recording{Clip: a.round.Clip}
+	_, a.hum, a.tone = rec.Prepare()
+	return a, pin
+}
+
+func TestPinOverlay(t *testing.T) {
+	a, pin := overlayFixture()
+	f, ok := a.fit(pin, 123)
+	if !ok {
+		t.Fatal("no fit")
+	}
+	a.cursor.Set(5)
+	g, _ := a.fit(pin, 123)
+	if &g.heard[0] != &f.heard[0] {
+		t.Fatal("recomputed on playback")
+	}
+	pin.Lat += .001
+	h, _ := a.fit(pin, 123)
+	if &h.heard[0] == &g.heard[0] {
+		t.Fatal("stale pin")
+	}
+	r := *a.hum
+	r.Start++
+	a.hum = &r
+	j, _ := a.fit(pin, 123)
+	if &j.heard[0] == &h.heard[0] {
+		t.Fatal("stale recording")
+	}
+}
+
+func BenchmarkPinOverlay(b *testing.B) {
+	a, pin := overlayFixture()
+	for _, recompute := range []bool{true, false} {
+		name := "reuse"
+		if recompute {
+			name = "recompute"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if recompute {
+					a.overlay = pinOverlay{}
+				}
+				a.fit(pin, 123)
+			}
+		})
+	}
+}

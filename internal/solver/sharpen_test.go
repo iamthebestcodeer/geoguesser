@@ -9,6 +9,7 @@ import (
 
 	"geoguesser/internal/flights"
 	"geoguesser/internal/geo"
+	"geoguesser/internal/sound"
 )
 
 // A rough position several grid cells off should not constrain the peaks
@@ -54,5 +55,24 @@ func TestRegionalShortlistUnavailable(t *testing.T) {
 	cancel()
 	if _, err := rec.SolveRough(ctx, 5, tracks, unavailable, geo.FlatTerrain(), still, nil); !errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("cancelled screen made %d total calls, error %v", calls, err)
+	}
+}
+
+func TestScreenRejectsReplacedTrack(t *testing.T) {
+	track := leg(1, 1000, 0, 0, 60, 55)
+	rec := Recording{Clip: heardAt([]flights.Track{track}, center)}
+	_, n, cached := rec.roughCandidates(context.Background(), []flights.Track{track}, geo.FlatTerrain(), still)
+	f := flight{track: track, path: sound.Paths(track.Points)[0]}
+	if n == 0 || len(cached.scores(&f)) != n {
+		t.Fatal("unchanged path missed")
+	}
+	f.tone = true
+	if cached.scores(&f) != nil {
+		t.Fatal("reused different pitch band")
+	}
+	f.tone = false
+	track.Points[1].Alt++
+	if cached.scores(&f) != nil {
+		t.Fatal("reused replaced track")
 	}
 }
