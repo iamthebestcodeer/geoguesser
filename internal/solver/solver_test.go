@@ -107,3 +107,44 @@ func TestSolveTurningJet(t *testing.T) {
 		t.Errorf("%.0f m off: %+v", d, a)
 	}
 }
+
+// Inside a home, among its hums, fans and voices, two passing propellers are
+// still enough.
+func TestSolveIndoors(t *testing.T) {
+	near := []flights.Track{leg(1, 1000, 0, 0, 55, 40), leg(2, 0, -1500, 70, 65, 85)}
+	var src []sound.Source
+	for i, t := range near {
+		src = append(src, sound.Source{Path: sound.Paths(t.Points)[0], Pitch: 80 + 17*float64(i), Gain: 1, Air: still(center, 0)})
+	}
+	clip := sound.SynthesizeIndoors(src, func(p *sound.Path) sound.Vec {
+		x, y := p.Frame.XY(center)
+		return sound.Vec{X: x, Y: y, Z: 1.5}
+	}, 1.7e9, 120, 9, 3)
+	a, err := Solve(context.Background(), clip, append(near, leg(3, 20000, 9000, 200, 60, 40)), geo.FlatTerrain(), still, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := geo.Distance(a.Spot, center); d > 100 || a.Doubtful() {
+		t.Errorf("%.0f m off, doubtful %v: %+v", d, a.Doubtful(), a)
+	}
+}
+
+// Many faint matches must not pass for one clear one. The figures are from real
+// recordings.
+func TestDoubtful(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		score, clear, next float64
+		want               bool
+	}{
+		{"an hour in a room with nothing near, six faint matches", 23, 2.8, 22, true},
+		{"the same hour against the wrong flights", 24.1, 10.5, 23, true},
+		{"a jet, placed 285 m off", 14.9, 9.4, 9.5, false},
+		{"a propeller, placed 80 m off", 24.6, 20.3, 23.5, false},
+	} {
+		a := Answer{Guess: Guess{Score: c.score, Clear: c.clear}, Others: []Guess{{Score: c.next}}}
+		if a.Doubtful() != c.want {
+			t.Errorf("%s: doubtful %v", c.name, !c.want)
+		}
+	}
+}

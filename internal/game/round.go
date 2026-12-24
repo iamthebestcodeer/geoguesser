@@ -20,14 +20,18 @@ const (
 	Easy Level = iota
 	Normal
 	Hard
+	Indoors // only to measure the solver with
 )
 
-func (l Level) String() string { return [...]string{"Easy", "Normal", "Hard"}[l] }
+func (l Level) String() string { return [...]string{"Easy", "Normal", "Hard", "Indoors"}[l] }
 
-func (l Level) noise() float64 { return [...]float64{1.5, 4, 9}[l] }
+// IndoorNoise is the noise of the Indoors level: 9 is a quiet home.
+var IndoorNoise = 9.0
+
+func (l Level) noise() float64 { return [...]float64{1.5, 4, 9, IndoorNoise}[l] }
 
 // Length is how long a round's recording is.
-const Length = 150 * time.Second
+var Length = 150 * time.Second
 
 // Round is a recording to place.
 type Round struct {
@@ -144,7 +148,11 @@ func Record(tracks []flights.Track, spot geo.LatLon, start float64, terrain *geo
 			src = append(src, sound.Source{Path: p, Pitch: pitch, Gain: gain, Air: real, Tone: k == flights.Jet})
 		}
 	}
-	r.Clip = sound.Synthesize(src, func(p *sound.Path) sound.Vec { return ear(p, spot, terrain) },
+	make := sound.Synthesize
+	if level == Indoors {
+		make = sound.SynthesizeIndoors
+	}
+	r.Clip = make(src, func(p *sound.Path) sound.Vec { return ear(p, spot, terrain) },
 		start, Length.Seconds(), level.noise(), rng.Uint64())
 	return r
 }

@@ -115,7 +115,7 @@ func (a *app) sidebar() {
 			ui.Text("Preparing the recording").Style(heading)
 		case recording:
 			ui.Text("Listening").Style(heading)
-			ui.Text("Leave it running until two propeller aircraft have passed, up to 20 minutes. One that flies straight sounds the same from both sides of its path. Low jets can help too. The app then looks for this spot from the sound.").Style(body)
+			ui.Text("It works indoors too: put the microphone by a window and keep the room quiet. The longer it runs, up to an hour, the more aircraft pass and the surer the answer. Two propeller aircraft are usually enough, and you need not hear them yourself. Stop when you like, and the app looks for this spot from the sound.").Style(body)
 		case guessing:
 			a.guessPanel()
 		case revealed:
@@ -243,7 +243,7 @@ func (a *app) solverResult(known bool) {
 		}
 	}
 	ui.Text("It recognized " + strings.Join(names, ", ") + ".").Style(body)
-	if a.answer.Score < solver.Weak {
+	if a.answer.Clear < solver.Weak {
 		ui.Text("This is a weak match, and may well be wrong.").Style(strong)
 	}
 	if a.answer.Tied() {

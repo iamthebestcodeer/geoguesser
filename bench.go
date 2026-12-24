@@ -23,7 +23,14 @@ func bench(args []string) error {
 	fs := flag.NewFlagSet("bench", flag.ExitOnError)
 	n := fs.Int("n", 8, "rounds per level")
 	seed := fs.Uint64("seed", 1, "random seed")
+	indoors := fs.Bool("indoors", false, "measure recordings made in a home instead")
+	fs.Float64Var(&game.IndoorNoise, "noise", game.IndoorNoise, "how loud that home is, against the aircraft")
+	fs.DurationVar(&game.Length, "length", game.Length, "how long the recordings are")
 	fs.Parse(args)
+	levels := []game.Level{game.Easy, game.Normal, game.Hard}
+	if *indoors {
+		levels = []game.Level{game.Indoors}
+	}
 	store, dir, err := openStore()
 	if err != nil {
 		return err
@@ -38,7 +45,7 @@ func bench(args []string) error {
 		return err
 	}
 	fmt.Printf("window %s\n", to.Sub(from).Round(time.Second))
-	for _, level := range []game.Level{game.Easy, game.Normal, game.Hard} {
+	for _, level := range levels {
 		var errs []float64
 		within := map[float64]int{}
 		runnerUp := 0
@@ -70,8 +77,8 @@ func bench(args []string) error {
 			if len(a.Others) > 0 {
 				next = a.Others[0].Score
 			}
-			fmt.Printf("  %-6s %2d: off %7.0f m  flights %d  score %5.1f, next %5.1f  %6d spots in %s\n",
-				level, i, d, len(a.Matches), a.Score, next, a.Tried, a.Took.Round(time.Millisecond))
+			fmt.Printf("  %-6s %2d: off %7.0f m  flights %d  score %5.1f, clear %5.1f, next %5.1f  %6d spots in %s\n",
+				level, i, d, len(a.Matches), a.Score, a.Clear, next, a.Tried, a.Took.Round(time.Millisecond))
 		}
 		slices.Sort(errs)
 		fmt.Printf("%s: median %.0f m; within 100 m %d, 300 m %d, 1 km %d of %d; right spot was a runner-up %d; %s each\n",

@@ -74,6 +74,7 @@ type app struct {
 	cancel  context.CancelFunc   // ends the solver or the recording
 	backend audiocapture.Backend // nil for MyGo's own
 	wall    func() time.Time     // the clock recordings are stamped with
+	awake   func() func()        // keeps the computer from sleeping until the result is called
 }
 
 // plane is an aircraft of the round.
@@ -87,6 +88,7 @@ func newApp(store *flights.Store) *app {
 	return &app{
 		store:   store,
 		wall:    time.Now,
+		awake:   func() func() { return func() {} },
 		phase:   ui.NewSignal(idle),
 		level:   ui.NewSignal(int(game.Easy)),
 		feed:    ui.NewSignal("Connecting to the flight feed"),
@@ -125,6 +127,7 @@ func runApp() error {
 	defer stop()
 	a := newApp(store)
 	a.dir = dir
+	a.awake = func() func() { return mygo.Power.KeepAwake("Recording passing aircraft", false) }
 	a.backend = newBackend()
 	a.tiles = newTiles(dir, func() { a.post(a.changed) })
 	mygo.App.WhenReady(func() {
@@ -360,7 +363,7 @@ func (a *app) scrub(t float64) {
 const (
 	recordRate = 16000
 	minRecord  = 30 * time.Second
-	maxRecord  = 20 * time.Minute
+	maxRecord  = time.Hour
 	longestGap = 5.0 // seconds without sound before a recording ends
 	silent     = -95 // dB; even a quiet room on a poor microphone gives more
 )
@@ -408,9 +411,11 @@ func (a *app) record() {
 			name = m.Name
 		}
 	}
+	sleep := a.awake()
 	go func() {
 		defer cancel()
 		clip, err := a.listen(ctx, mic)
+		sleep()
 		if err == nil && clip.Duration() < minRecord.Seconds() {
 			err = fmt.Errorf("record at least %d seconds, best with an aircraft passing", int(minRecord.Seconds()))
 		}

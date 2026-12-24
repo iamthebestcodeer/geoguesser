@@ -27,9 +27,10 @@ its files. Flights, terrain and map tiles are kept in
 
 - **New round** hides a spot and simulates what it heard of real flights from
   the last six hours. The solver races you.
-- **Record here** listens through the microphone for up to 20 minutes, then
-  looks for you. Choose the microphone beside it. Wait for two propeller aircraft
-  if you can. A recording ends if the computer goes to sleep. Only
+- **Record here** listens through the microphone for up to an hour, then
+  looks for you. Choose the microphone beside it. It works indoors:
+  put the microphone by a window, keep the room quiet, and let it run. The
+  computer is kept awake meanwhile, but closing the lid may end the recording. Only
   recordings made in the app are accepted: with live flights, taking any file
   would let people be located from their calls and videos.
 
@@ -67,17 +68,41 @@ Delete the folder to be rid of it. Within six hours,
 - One straight flight sounds the same from both sides of its path, so the answer
   may be kilometres off on the other side. The app says so when another spot fits
   nearly as well.
-- A 20 minute recording takes about 4 minutes to search on 4 cores.
+- An hour's recording took 6 minutes to search on 4 cores, and 2 GB of memory.
 
 ## On simulated recordings
 
 `go run . bench` gives the solver worse flight data than the recordings are made
 from, a clock that is off by some tenths of a second, and a forecast that is off
-by about 1 °C and 2 m/s. Of 48 rounds, one of which
-showed faults that were then fixed, 46 were
-placed within 100 m. The other two were 82 and 129 km off, each with a runner-up
-that fit nearly as well, which the app says. A quarter of the jets whine in these
-rounds, which is a guess.
+by about 1 °C and 2 m/s. Of 96 rounds, 90 were placed within
+100 m and four more within 352 m. One came out 82 km off, with a runner-up that
+fit nearly as well, which the app says. The last was too faint to be shown. A
+quarter of the jets whine in these rounds, which is a guess.
+
+### Indoors
+
+`-indoors` puts the recorder behind closed windows, among mains hum, two fans, a
+refrigerator and somebody talking a third of the time, and `-noise` says how loud
+the room is. How well this resembles a real home has not been checked. At a noise
+of 20, whole recordings of 10 minutes were compared with their own quarters: 7 of
+8 were placed within 100 m, but only 17 of the 32 quarters. The rest were not
+shown as answers. Even at the right spot, the ones that failed scored no better
+than chance, so what helps is a longer recording, a quieter room or a better
+microphone.
+
+A real hour was recorded late at night in a room with a fan, through a webcam.
+The nearest aircraft were three jets about 5 km away, and none could be made out.
+The app first gave a spot 71 km off, from six faint matches that added up. Set
+against flights of the wrong hours, where every answer is wrong, the same
+recording did as badly. The fan was the cause: steady sounds were left slightly
+brighter than noise, which over an hour adds up to a match for any slow aircraft.
+With that corrected, the right hour and two wrong ones all find nothing, and
+answers are now judged by how far their matches stand above chance. The webcam
+cut everything below about 70 Hz, but let steady sounds through.
+
+The comparison of 10-minute recordings above was made before this correction.
+After it, 9 of 10 two-and-a-half-minute recordings came within 100 m at a noise
+of 9, 9 of 10 at 20, and 2 of 10 at 40.
 
 ## On a real recording
 
@@ -91,15 +116,16 @@ half a second.
 
 | Part | Best answer | Runner-up |
 |---|---|---|
-| Both propeller flyovers, 18 minutes | 84 m off, score 81 | 5.4 km off, score 55 |
-| Third alone (King Air) | 80 m off, score 25 | 126 km off, score 24 |
-| Second alone (PC-12) | 5.4 km off, score 51.2: the mirrored side | 50 m off, score 50.9 |
-| First alone (a CRJ-900 jet, 90 seconds) | 285 m off, score 15 | 64 km off, score 10 |
+| Both propeller flyovers, 18 minutes | 82 m off, score 82 | 5.4 km off, score 56 |
+| Third alone (King Air) | 80 m off, score 24 | 46 km off, score 23 |
+| Second alone (PC-12) | 5.4 km off, score 51.3: the mirrored side | 50 m off, score 51.0 |
+| The whole hour | 30 m off, score 110 | 5.5 km off, score 56 |
+| First alone (a CRJ-900 jet, 90 seconds) | 296 m off, score 12 | 64 km off, score 9 |
 
 The jet was turning as it passed, so it has no mirrored side. It cannot be heard
 by ear.
 
-With the clock a second off either way, measured before humidity was added, both
+With the clock a second off either way, measured with earlier versions, both
 flyovers together come out 61 and 162 m off, and the third alone 158 and 162 m.
 The jet alone comes out 210 and 439 m off.
 Humidity itself made no clear difference here.

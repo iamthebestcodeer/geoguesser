@@ -88,6 +88,10 @@ func (s *Spectrogram) whiten() {
 	})
 	parallel(numBins, func(b int) {
 		const reach = int(15 / FrameHop)
+		// Where nothing is steady, two fifths of the frames lie below this. With it
+		// every frequency comes out at the same mean: a steady one left only a
+		// little brighter adds up over an hour to a match for any slow aircraft.
+		const usual = -0.305
 		n := len(s.Frames)
 		col := make([]float32, n)
 		for i, f := range s.Frames {
@@ -99,7 +103,7 @@ func (s *Spectrogram) whiten() {
 			if i%4 == 0 { // it changes slowly
 				w = append(w[:0], col[max(0, min(i-reach, n-2*reach)):min(n, max(i+reach, 2*reach))]...)
 				slices.Sort(w)
-				steady = max(0, w[len(w)*2/5])
+				steady = w[len(w)*2/5] - usual
 			}
 			// The log of noise power spreads by about 1.28.
 			f[b] = min(5, max(-1.5, (col[i]-steady)/1.28))
@@ -263,6 +267,10 @@ func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pit
 	clear(acc)
 	step := LogStep * float64(r.every)
 	var norm float32
+	// Four frames at a time, as writing the sums is what takes long.
+	var rows [4][]float32
+	var ws [4]float32
+	held := 0
 	for i, w := range weight {
 		if w == 0 {
 			continue
@@ -272,8 +280,19 @@ func (r *Ridges) Match(heard []Heard, weight, acc []float32) (score float32, pit
 			continue
 		}
 		norm += w * w
-		row := r.Frames[i][off : off+len(acc)]
-		for k, v := range row {
+		rows[held], ws[held] = r.Frames[i][off:off+len(acc)], w
+		if held++; held == 4 {
+			held = 0
+			a, b, c, d := rows[0][:len(acc)], rows[1][:len(acc)], rows[2][:len(acc)], rows[3][:len(acc)]
+			wa, wb, wc, wd := ws[0], ws[1], ws[2], ws[3]
+			for k := range acc {
+				acc[k] += wa*a[k] + wb*b[k] + wc*c[k] + wd*d[k]
+			}
+		}
+	}
+	for j := range held {
+		w := ws[j]
+		for k, v := range rows[j] {
 			acc[k] += w * v
 		}
 	}
@@ -308,6 +327,7 @@ func (r *Ridges) Erase(heard []Heard, weight []float32, hz float64, in *Band) {
 		if w == 0 {
 			continue
 		}
+		r.Frames[i] = slices.Clone(r.Frames[i]) // it may be another's too
 		c := math.Log(heard[i].Shift*hz/r.band.low) + r.band.margin
 		for _, m := range multiples {
 			b := int((c+math.Log(m))/LogStep + 0.5)
@@ -318,13 +338,10 @@ func (r *Ridges) Erase(heard []Heard, weight []float32, hz float64, in *Band) {
 	}
 }
 
-// Clone copies the ridges, to erase from.
+// Clone returns ridges that can be erased from without changing these. They
+// share the frames that nothing is erased from.
 func (r *Ridges) Clone() *Ridges {
-	c := &Ridges{r.Start, r.Hop, make([][]float32, len(r.Frames)), r.every, r.band}
-	for i, f := range r.Frames {
-		c.Frames[i] = slices.Clone(f)
-	}
-	return c
+	return &Ridges{r.Start, r.Hop, slices.Clone(r.Frames), r.every, r.band}
 }
 
 func parallel(n int, fn func(int)) { Parallel(n, func(_, i int) { fn(i) }) }

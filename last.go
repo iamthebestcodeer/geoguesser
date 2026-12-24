@@ -103,6 +103,6 @@ func last(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("solver: %.0f m off, score %.1f, doubtful %v\n", geo.Distance(a.Spot, at), a.Score, a.Doubtful())
+	fmt.Printf("solver: %.0f m off, score %.1f, clear %.1f, doubtful %v\n", geo.Distance(a.Spot, at), a.Score, a.Clear, a.Doubtful())
 	return nil
 }

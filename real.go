@@ -42,6 +42,7 @@ var recordings = []recorded{
 	{"second flyover", "colsto", oysterBay, 0, 2060, 2260},
 	{"third flyover", "colsto", oysterBay, 0, 2990, 3140},
 	{"second to third", "colsto", oysterBay, 0, 2060, 3140},
+	{"the whole hour", "colsto", oysterBay, 0, 5, 3600},
 }
 
 func realBench(args []string) error {
@@ -90,7 +91,7 @@ func realBench(args []string) error {
 			fmt.Printf("%s: %v\n", r.name, err)
 			continue
 		}
-		fmt.Printf("%s: %.0f m off, score %.1f in %s", r.name, geo.Distance(a.Spot, r.spot), a.Score, a.Took.Round(time.Millisecond))
+		fmt.Printf("%s: %.0f m off, score %.1f, clear %.1f in %s", r.name, geo.Distance(a.Spot, r.spot), a.Score, a.Clear, a.Took.Round(time.Millisecond))
 		for _, m := range a.Matches {
 			fmt.Printf(", %s at %.0f Hz (%.1f)", m.Name, m.Pitch, m.Score)
 		}

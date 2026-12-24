@@ -49,8 +49,11 @@ type Match struct {
 
 // Guess is one possible spot.
 type Guess struct {
-	Spot    geo.LatLon
-	Score   float64
+	Spot  geo.LatLon
+	Score float64
+	// Clear is how far its matches stand above what the recording gives for
+	// nothing, taken together. Many faint matches add to Score but not to this.
+	Clear   float64
 	Matches []Match
 }
 
@@ -63,14 +66,16 @@ type Answer struct {
 	Tried  int
 }
 
-// Doubtful reports whether the answer is no better than chance would give. A
-// recording without a clear aircraft in it got up to 12, or up to 15 with another
-// spot close behind; the faintest one placed right got 13 with a clear lead.
+// Doubtful reports whether the answer is no better than chance would give: set
+// against flights of the wrong hours, a room with a fan came to a Clear of 6, or
+// to 16 with other spots close behind, before steady sounds were evened out, and
+// to nothing since. The faintest answers placed right come to 7 to 10. Score does
+// not tell them apart: six faint matches added up to 23.
 func (a Answer) Doubtful() bool {
-	return a.Score < 12 || a.Score < Weak && a.Tied()
+	return a.Clear < 8 || a.Clear < Weak && a.Tied()
 }
 
-// Weak is the score below which an answer may well be wrong.
+// Weak is the Clear below which an answer may well be wrong.
 const Weak = 15
 
 // Tied reports whether another spot fits nearly as well.
@@ -354,7 +359,9 @@ func (s *search) hearFrames(hop float64, n int, f *flight, at geo.LatLon, b *buf
 	// Of a long recording, only the while the aircraft was around.
 	const every = 10.0
 	from, to := n, 0
-	for i := 0; i < n; i += int(every / hop) {
+	first := max(0, int((f.path.Start-s.start)/every)-1) * int(every/hop)
+	last := min(float64(n), (f.path.End()-s.start+Before)/hop+1)
+	for i := first; float64(i) < last; i += int(every / hop) {
 		pos, _ := f.path.At(s.start + float64(i)*hop)
 		if math.Hypot(pos.X-x, pos.Y-y) < 1.6*audible+every*200 {
 			from, to = min(from, i), i+int(every/hop)
@@ -365,7 +372,22 @@ func (s *search) hearFrames(hop float64, n int, f *flight, at geo.LatLon, b *buf
 		return math.Inf(1), false
 	}
 	heard := b.heard[from:to]
-	f.path.Hear(sound.Vec{X: x, Y: y, Z: s.terrain.Elevation(at) + earMetres}, s.start+float64(from)*hop, hop, f.air, heard)
+	ear := sound.Vec{X: x, Y: y, Z: s.terrain.Elevation(at) + earMetres}
+	if hop > sound.FrameHop {
+		// On the coarse ridges, every other frame halfway between its neighbours
+		// is as good, and takes half as long.
+		half := heard[:(len(heard)+1)/2]
+		f.path.Hear(ear, s.start+float64(from)*hop, 2*hop, f.air, half)
+		for i := len(heard) - 1; i >= 0; i-- {
+			a := half[i/2]
+			if b := i/2 + 1; i%2 == 1 && b < len(half) {
+				a.Shift, a.Distance, a.OK = (a.Shift+half[b].Shift)/2, (a.Distance+half[b].Distance)/2, a.OK && half[b].OK
+			}
+			heard[i] = a
+		}
+	} else {
+		f.path.Hear(ear, s.start+float64(from)*hop, hop, f.air, heard)
+	}
 	near = math.Inf(1)
 	for _, h := range heard {
 		if h.OK {
@@ -475,6 +497,7 @@ func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
 	g := Guess{Spot: at, Score: total}
 	for _, m := range all {
 		_, band := r.of(m.f)
+		g.Clear += float64(m.score - s.detect(m.f))
 		g.Matches = append(g.Matches, Match{m.f.track.Hex, m.f.track.Name(), band.Hz(m.pitch), float64(m.score)})
 	}
 	return g
