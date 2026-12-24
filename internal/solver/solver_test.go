@@ -348,3 +348,23 @@ func TestClockLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestClimbVisitsExactSpotOnce(t *testing.T) {
+	seen := make(map[geo.LatLon]bool)
+	// A flat peak east of the start tests both repeat visits and tie order.
+	east := geo.NewFrame(center).LatLon(100, 0)
+	further := geo.NewFrame(center).LatLon(200, 0)
+	at, score := climb(center, []float64{100, 50, 25}, func(p geo.LatLon) float32 {
+		if seen[p] {
+			t.Fatalf("scored %v twice", p)
+		}
+		seen[p] = true
+		if p == east || p == further {
+			return 1
+		}
+		return 0
+	})
+	if at != east || score != 1 || !seen[further] {
+		t.Fatalf("got %v score %g, want first tied peak %v", at, score, east)
+	}
+}

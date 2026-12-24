@@ -762,11 +762,15 @@ func matchScore(score, threshold float32, first bool) float32 {
 // out of the picture before the next is looked for, so that two flights cannot
 // both be recognized in one line.
 func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
-	var left []*flight
+	// Keep the first scores from the audibility check. Only erasing
+	// a detected flight changes the sheet and calls for rescoring.
+	var left []found
 	for i := range s.flights {
 		f := &s.flights[i]
-		if _, ok := s.hear(r, f, at, b); ok {
-			left = append(left, f)
+		if near, ok := s.hear(r, f, at, b); ok {
+			sheet, _ := r.of(f)
+			v, p := sheet.Match(b.heard, b.weight, b.acc)
+			left = append(left, found{f, v, p, near})
 		}
 	}
 	var out []found
@@ -775,9 +779,13 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 	for len(left) > 0 && len(out) < maxMatches {
 		var top found
 		k := -1
-		for i, f := range left {
-			if v, p, near := s.match(r, f, at, b); k < 0 || v-s.detect(f) > top.score-s.detect(top.f) {
-				top, k = found{f, v, p, near}, i
+		for i, m := range left {
+			if own {
+				m.score, m.pitch, m.near = s.match(r, m.f, at, b)
+				left[i] = m
+			}
+			if k < 0 || m.score-s.detect(m.f) > top.score-s.detect(top.f) {
+				top, k = m, i
 			}
 		}
 		if k < 0 || top.score < s.detect(top.f) {
@@ -785,7 +793,7 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 		}
 		total += float64(matchScore(top.score, s.detect(top.f), len(out) == 0))
 		out = append(out, top)
-		left = slices.DeleteFunc(left, func(f *flight) bool { return f == top.f || twins(f, top.f) })
+		left = slices.DeleteFunc(left, func(m found) bool { return m.f == top.f || twins(m.f, top.f) })
 		if len(left) == 0 {
 			break
 		}
@@ -797,13 +805,15 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 		r.hum.Erase(b.heard, b.weight, band.Hz(top.pitch), band)
 		r.tone.Erase(b.heard, b.weight, band.Hz(top.pitch), band)
 	}
-	for _, f := range left {
-		if f.tone || f.either {
+	for _, m := range left {
+		if m.f.tone || m.f.either || m.near >= loud {
 			continue // many jets only roar
 		}
-		if v, _, near := s.match(r, f, at, b); near < loud {
-			total -= float64(s.detect(f)-v) / 2
+		if len(out) == maxMatches {
+			// The loop stopped immediately after the last erasure.
+			m.score, _, _ = s.match(r, m.f, at, b)
 		}
+		total -= float64(s.detect(m.f)-m.score) / 2
 	}
 	return total, out
 }
@@ -839,11 +849,11 @@ func (s *search) refineLead(r sheets, at geo.LatLon, top found, b *buffers) Gues
 	// Give a single pass the same final resolution as several. Two
 	// different paths can be very close in score even at 25 m spacing.
 	steps := []float64{100, 50, 25, 10}
-	at = s.climb(r, at, []found{top}, steps, b)
+	at, _ = s.climb(r, at, []found{top}, steps, b)
 	// Placed by its main flight, the spot shows which others are there too.
 	total, all := s.judge(r, at, b)
 	if len(all) > 1 {
-		at = s.climb(r, at, all, steps, b)
+		at, _ = s.climb(r, at, all, steps, b)
 		total, all = s.judge(r, at, b)
 	}
 	return s.guess(r, at, total, all, b)
@@ -873,8 +883,14 @@ func (s *search) sum(r sheets, at geo.LatLon, in []found, b *buffers) (v float32
 }
 
 // climb moves the spot to where the flights fit best.
-func (s *search) climb(r sheets, at geo.LatLon, in []found, steps []float64, b *buffers) geo.LatLon {
-	sum := func(p geo.LatLon) float32 { return s.sum(r, p, in, b) }
+func (s *search) climb(r sheets, at geo.LatLon, in []found, steps []float64, b *buffers) (geo.LatLon, float32) {
+	return climb(at, steps, func(p geo.LatLon) float32 { return s.sum(r, p, in, b) })
+}
+
+func climb(at geo.LatLon, steps []float64, sum func(geo.LatLon) float32) (geo.LatLon, float32) {
+	// The best score can only increase. An already visited spot can
+	// never win again. Use exact coordinates as the frame moves.
+	seen := map[geo.LatLon]struct{}{at: {}}
 	best := sum(at)
 	for _, step := range steps {
 		for range 6 {
@@ -886,6 +902,10 @@ func (s *search) climb(r sheets, at geo.LatLon, in []found, steps []float64, b *
 						continue
 					}
 					p := fr.LatLon(dx*step, dy*step)
+					if _, ok := seen[p]; ok {
+						continue
+					}
+					seen[p] = struct{}{}
 					if v := sum(p); v > best {
 						best, at, moved = v, p, true
 					}
@@ -896,5 +916,5 @@ func (s *search) climb(r sheets, at geo.LatLon, in []found, steps []float64, b *
 			}
 		}
 	}
-	return at
+	return at, best
 }

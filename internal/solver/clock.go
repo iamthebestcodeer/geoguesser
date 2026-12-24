@@ -75,8 +75,8 @@ func (s *search) time(r sheets, g Guess, slack float64, b *buffers) Guess {
 					continue
 				}
 				c := s.at(clock + by)
-				p := c.climb(r, at, in, []float64{40 * step, 10 * step}, b)
-				if v := c.sum(r, p, in, b); v > fits {
+				p, v := c.climb(r, at, in, []float64{40 * step, 10 * step}, b)
+				if v > fits {
 					at, clock, fits, moved = p, clock+by, v, true
 					break
 				}
