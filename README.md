@@ -185,7 +185,43 @@ The solver was improved while working with these three, so expect worse of other
 phones by Praveen Pathak (CC BY 4.0), each of one propeller aircraft or small jet
 near Livermore, California.
 
-#### Same recordings and start times
+#### Alternative locations and aircraft identification
+
+In a regional search, two strong single-aircraft matches can be close in
+score because one fits a brief loud stretch. The solver also checks whether
+a propeller hum follows the aircraft throughout the clip, allowing the
+engine pitch to drift gradually. This check needs a complete track and
+a short recording (up to five minutes). It can break a tie between
+aircraft. It cannot recover a flight missing from the archive.
+
+A high aircraft can sound much the same from either side of its path and
+directly underneath. When two nearby places fit the same flight at the same
+time, the solver checks the middle against the audio and surrounding flights.
+It keeps at most five places as before. The app shows alternatives that score
+above 85% of the first place.
+
+These paired runs on the 17 May recordings used seasonal air
+(`phones -slack 5 -weather=false -all`) because the historical weather
+service was rate-limited. Aircraft identification uses the first match’s
+hexadecimal address against the [published addresses](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/livermore-aircraft.csv).
+The call sign alone can be misleading, as PXT795 is N795MM.
+
+| 17 cases with seasonal air | Right aircraft first | First within 1 km | Any within 100 m | Any within 500 m | Any within 1 km |
+|---|---|---|---|---|---|
+| Full tracks, d8ceb1c | 12 | 10 | 8 | 13 | 13 |
+| Full tracks, 651b25d | 13 | 11 | 8 | 15 | 15 |
+| Rough tracks first, d8ceb1c | 13 | 10 | 5 | 12 | 13 |
+| Rough tracks first, 651b25d | 14 | 11 | 6 | 14 | 15 |
+
+With full tracks, R38 moved from 6,649 m off to 165 m. R13 and R17 gained
+alternatives 480 m and 176 m away. With the stated time shifted three
+seconds either way, the number within 500 m anywhere in the list rose by
+one in each run. First-place counts at 1 km were unchanged in those runs.
+On the other 22 recordings with rough tracks first, both versions identified
+13 aircraft first and placed 14 first guesses and 18 top-five guesses within
+1 km. The sample is small and was used during development.
+
+#### Earlier comparison with historical weather
 
 [Dopplergeist’s published benchmark](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/LIVERMORE.md)
 uses 17 recordings from 17 May 2026. It leaves out N7PG_R60. Both searches get
@@ -198,12 +234,12 @@ An unanswered case counts as a miss.
 |---|---|---|---|---|
 | Geoguesser bd74af1, full tracks | 6 | 11 | 11 | 17 |
 | Geoguesser 2a420f3, full tracks | 7 | 12 | 12 | 17 |
-| Geoguesser now, full tracks | 8 | 14 | 14 | 17 |
+| Geoguesser d8ceb1c, full tracks | 8 | 14 | 14 | 17 |
 | Dopplergeist e61260e, published | 3 | 9 | 12 | 17 |
 | Geoguesser 2a420f3, rough tracks first | 4 | 11 | 12 | 17 |
-| Geoguesser now, rough tracks first | 6 | 13 | 13 | 17 |
+| Geoguesser d8ceb1c, rough tracks first | 6 | 13 | 13 | 17 |
 | Five other days at 2a420f3, rough tracks first | 5 | 12 | 13 | 22 |
-| Five other days now, rough tracks first | 4 | 11 | 13 | 22 |
+| Five other days at d8ceb1c, rough tracks first | 4 | 11 | 13 | 22 |
 
 The first change reduced the bonus for a second aircraft barely above the
 detection threshold. The next gave more weight to the sound near closest
@@ -213,9 +249,8 @@ tracks, R18 went from 10,274 m off to 175 m and R35 from 8,722 m to 200 m.
 Both were close calls. With rough tracks first, R18 still went to the wrong
 aircraft, with a place 55 m away in third.
 
-**Where the programs still differ.** Both put the right aircraft first in
-14 of 17 with full tracks. This uses the [published aircraft addresses](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/livermore-aircraft.csv).
-The command’s call sign check misses PXT795, which is N795MM.
+**At d8ceb1c.** Both put the right aircraft first in
+14 of 17 with full tracks.
 Geoguesser listed a place for all 17 and Dopplergeist for 16. Counting **any**
 listed place within 100 m, 500 m and 1 km gives 8, 15 and 15 for Geoguesser
 and 14, 15 and 16 for Dopplergeist. The lists have different lengths.
@@ -225,15 +260,14 @@ programs use different rules for confidence.
 
 **Checks beyond the comparison.** Across all 40 recordings with rough tracks
 first, the change from 2a420f3 gained one first place at each distance
-(10, 24 and 26 now). On the five other days one mirrored flight switched
+(10, 24 and 26 at d8ceb1c). On the five other days one mirrored flight switched
 to the correct side and another to the wrong side. With the May 17 start
 times stated three seconds early (`-late -3`), full tracks put 10 of 17
 within 1 km both times. Three seconds late (`-late 3`), the count fell
 from 12 to 11. A single straight flight can fit at several clock offsets
 by moving the listener along the flight path.
 
-The same two of six
-simulated New York rounds landed within 1 km before and after
+The same two of six simulated New York rounds landed within 1 km before and after
 (`bench -day 2026-09-08 -length 90s -slack 5 -seed 392 -n 2`). These are
 small samples. The phone cases were used during development and cannot
 establish how often the change will help on new recordings.
