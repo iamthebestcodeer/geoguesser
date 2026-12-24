@@ -7,7 +7,8 @@ falls in pitch as it passes, and exactly how depends on where you stand. With
 the flights of the last six hours, that is enough to find the spot. The idea is
 from [colsto's video](https://www.youtube.com/watch?v=UytYrhYLOKI).
 
-It covers New Jersey, New York City, the lower Hudson Valley and Long Island.
+Its rounds are around New York City, New Jersey, the lower Hudson Valley and Long
+Island. A recording of your own can be from anywhere.
 
 ## Run
 
@@ -30,12 +31,23 @@ its files. Flights, terrain and map tiles are kept in
 - **Record here** listens through the microphone for up to an hour, then
   looks for you. Choose the microphone beside it. It works indoors:
   put the microphone by a window, keep the room quiet, and let it run. The
-  computer is kept awake meanwhile, but closing the lid may end the recording. Only
-  recordings made in the app are accepted: with live flights, taking any file
-  would let people be located from their calls and videos.
+  computer is kept awake meanwhile, but closing the lid may end the recording.
+- **Open recording** takes a sound or video file, up to its first hour, and asks
+  when you think it was made and how sure you are: to 10 seconds, to half an
+  hour, or only of the day. The app then works out the exact time along with the
+  place. Dropping a file on the window does the same. With `ffmpeg` installed it
+  reads nearly any kind. Look around New York and New Jersey, or anywhere in the
+  world, for which the time has to be known to half an hour. Only locate
+  recordings you have the right to: it can place somebody by a video.
 
-  Once you mark where you were, it lists what passed you and whether the
-  recording picked it up.
+Once you mark where it was, it lists what passed by and whether the recording
+picked it up. When several places fit about as well, all of them are shown, with
+the aircraft that each rests on.
+
+For anything before the last six hours, and for the whole world, the flights of
+that day come from [adsb.lol](https://adsb.lol)'s archive, which adds a day early
+on the next. That is about 4 GB to go through, of which some 100 MB is kept, for
+the last four days used.
 
 The latest recording is kept in `last-recording` in the data folder, on this
 computer only, until the next one replaces it. Where it was made is not kept.
@@ -45,15 +57,23 @@ Delete the folder to be rid of it. Within six hours,
 ## How it works
 
 - `internal/flights` polls adsb.fi every 3 seconds and keeps 6 hours.
-- `internal/weather` gets the temperature, wind and humidity aloft from Open-Meteo, for
-  points spread over the region and never for where you are. Without it the
-  usual air of the season is assumed, and answers are less exact.
+- `internal/weather` gets the temperature, wind and humidity aloft from
+  Open-Meteo, for points spread over the region and never for where you are. In a
+  worldwide search, it asks for the whole degrees around some 40 places the search
+  has come down to. Without it the usual air of the season is assumed, and answers
+  are less exact.
 - `internal/sound` models the Doppler curve a spot hears, simulates recordings,
   and measures spectrograms.
 - `internal/solver` tries about 600,000 spots on a 200 m grid around every
   propeller aircraft and a 300 m grid around every low jet, then refines the best
   against all flights at once. Propellers are found by a low hum with harmonics,
   jets by a lone note between 220 and 640 Hz, which only some of them make.
+- When the time is not known to the second, or the whole world is searched, the
+  solver goes the other way: it first lists every pass that the sound may hold, by
+  speed, distance and moment, and then has every flight say where such a pass
+  would have been heard, for one clock after another. Where several agree, it looks
+  closely as above. An agreement counts by how unlikely it is there: under a busy
+  sky, some flights fit anything.
 - `internal/game` makes rounds.
 
 ## Limits
@@ -63,12 +83,17 @@ Delete the folder to be rid of it. Within six hours,
 - How many jets make a note that can be followed is not known: one has been found
   in a real recording.
 - An answer no better than chance is not shown.
-- It needs to know when a recording was made. A second off cost up to 180 m
-  below.
+- With the time left open, one aircraft is not enough unless it turned, and two
+  may fit in several places. When the runner-up fits more than 85% as well, the
+  answer may be chance, and the app says that no place stands out.
+- Where a single aircraft is heard, a clock that is a second off moves the answer by
+  as far as the aircraft flew in it, so the computer's clock should be right.
 - One straight flight sounds the same from both sides of its path, so the answer
   may be kilometres off on the other side. The app says so when another spot fits
   nearly as well.
-- An hour's recording took 6 minutes to search on 4 cores, and 2 GB of memory.
+- An hour's recording took 7 minutes to search on 4 cores, and 2 GB of memory. With
+  the time open by two minutes each way it took 2 on two cores, 4 for the whole
+  world, and up to 9 for a whole day.
 
 ## On simulated recordings
 
@@ -78,6 +103,16 @@ by about 1 °C and 2 m/s. Of 96 rounds, 90 were placed within
 100 m and four more within 352 m. One came out 82 km off, with a runner-up that
 fit nearly as well, which the app says. The last was too faint to be shown. A
 quarter of the jets whine in these rounds, which is a guess.
+
+With the flights of 8 September 2026 from noon UTC (`-day 2026-09-08`), and a later
+version, it did less well: of 24 rounds, 18 were placed within 100 m. Of the other
+six, four came with runners-up that fit as well, one was marked as weak, and one
+was not shown.
+
+With `-slack 10`, the time is stated wrong by up to 10 seconds: of 12 rounds, 7 were
+placed within 100 m. With `-slack 120`, it is wrong by up to two minutes: of 12
+recordings of 10 minutes, 10 were placed within 100 m. The other two were far off,
+with runners-up that fit as well, which the app says.
 
 ### Indoors
 
@@ -104,38 +139,77 @@ The comparison of 10-minute recordings above was made before this correction.
 After it, 9 of 10 two-and-a-half-minute recordings came within 100 m at a noise
 of 9, 9 of 10 at 20, and 2 of 10 at 40.
 
-## On a real recording
+## On real recordings
 
-`go run . real` checks the solver against
-[an hour from a harbor camera](https://youtu.be/4CxVxuMVkMc) whose place
-colsto's video gives away, with that day's flights from
-[adsb.lol](https://github.com/adsblol/globe_history_2026) (ODbL). The solver was
-not told the place. It was told the time, which the video gives only roughly:
-that was worked out from the known place, where three aircraft agree on it to
-half a second.
+`go run . real` and `go run . phones` check the solver against recordings from
+known places, with those days' flights from
+[adsb.lol](https://github.com/adsblol/globe_history_2026) (ODbL). It is never told
+the place.
+
+### Hours
+
+One hour is from [a harbor camera](https://youtu.be/4CxVxuMVkMc) whose place
+colsto's video gives away. Two are from recorders left out in Texas for the
+eclipse of 2024 by volunteers of
+[Eclipse Soundscapes](https://zenodo.org/records/22051591) (CC BY 4.0;
+[the other](https://zenodo.org/records/21773341)). In brackets is how well the
+runner-up fit, against the best.
+
+| Known beforehand | Harbor | Texas 172 | Texas 435 |
+|---|---|---|---|
+| The region, and the time to 2 minutes | 37 m (60%) | 68 m (45%) | 123 m (73%) |
+| The region, and only the day | 71 m (67%) | 68 m (51%) | 101 m (97%) |
+| The time to 2 minutes, anywhere in the world | 133 m (67%) | 79 m (68%) | 100 m (81%) |
+
+The worldwide runs were made without the weather. "Only the day" left the time
+open by 21 hours; the clock of the harbor hour came out right to half a second.
+The region is the one above for the harbor, and a box as large in Texas.
+
+Set against flights from two and a half hours earlier and later, where every
+answer is wrong, one of the six runs found nothing. In the other five the
+runner-up came to 89 to 100% of the best, so all would have been shown as places
+that do not stand out.
+
+The solver was improved while working with these three, so expect worse of others.
+
+### Phones
+
+[Seventeen recordings](https://zenodo.org/records/24075029) of about a minute by
+Praveen Pathak (CC BY 4.0), each of one propeller aircraft near Livermore,
+California. [Dopplergeist](https://github.com/1337isnot1337/DOPPLERGEIST) publishes
+its results on the same ones, with the same box of 35 by 33 km and flights from the
+same archive.
+
+| Within | 100 m | 500 m | 1 km |
+|---|---|---|---|
+| Best answer, start time as published | 6 | 11 | 11 |
+| Best answer, start time stated 3 s late | 0 | 10 | 12 |
+| Best answer, start time stated 3 s early | 0 | 9 | 10 |
+| Best answer of Dopplergeist, start time to 5 s | 3 | 9 | 12 |
+| Any place that the app shows, as published | 7 | 15 | 15 |
+
+One aircraft alone is often matched as well by another one elsewhere: when the best
+answer is wrong, the right one is mostly just behind it. The solver was not made
+with these recordings.
+
+### Parts of the harbor hour
+
+With the time given to the second:
 
 | Part | Best answer | Runner-up |
 |---|---|---|
-| Both propeller flyovers, 18 minutes | 82 m off, score 82 | 5.4 km off, score 56 |
-| Third alone (King Air) | 80 m off, score 24 | 46 km off, score 23 |
-| Second alone (PC-12) | 5.4 km off, score 51.3: the mirrored side | 50 m off, score 51.0 |
-| The whole hour | 30 m off, score 110 | 5.5 km off, score 56 |
-| First alone (a CRJ-900 jet, 90 seconds) | 296 m off, score 12 | 64 km off, score 9 |
+| The whole hour | 37 m off, score 118 | 1.5 km off, score 69 |
+| Both propeller flyovers, 18 minutes | 73 m off, score 84 | 5.4 km off, score 56 |
+| Third alone (King Air) | 116 m off, score 23.9 | 46 km off, score 23.7 |
+| Second alone (PC-12) | 5.4 km off, score 51.5: the mirrored side | 62 m off, score 51.3 |
+| First alone (a CRJ-900 jet, 90 seconds) | 256 m off, score 12 | 64 km off, score 9 |
 
 The jet was turning as it passed, so it has no mirrored side. It cannot be heard
 by ear.
 
-With the clock a second off either way, measured with earlier versions, both
-flyovers together come out 61 and 162 m off, and the third alone 158 and 162 m.
-The jet alone comes out 210 and 439 m off.
-Humidity itself made no clear difference here.
-
-It is one recording, and the solver was improved while working with it, so this
-is encouraging rather than a measure of accuracy.
-
-The recording and flights are not in the repository. The command wants them in
-`-data DIR` as `colsto/clip.wav` and `colsto/flights.jsonl` (see `real.go`), and
-`-start 1788898649.75`.
+The recordings are not in the repository. `real` wants them in `-data DIR` as
+`colsto/clip.wav`, `172/clip.wav` and `435/clip.wav`, and `phones` wants the
+dataset's table and, in `wav`, its recordings. The flights are downloaded.
 
 ## Data
 

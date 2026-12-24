@@ -61,7 +61,7 @@ func loadLast(dir string) (sound.Clip, lastRecording, error) {
 	if err := json.Unmarshal(b, &about); err != nil {
 		return sound.Clip{}, about, err
 	}
-	clip, err := readWAV(filepath.Join(lastDir(dir), "clip.wav"))
+	clip, err := decode(filepath.Join(lastDir(dir), "clip.wav"))
 	clip.Start = about.Start
 	return clip, about, err
 }
@@ -99,7 +99,7 @@ func last(args []string) error {
 	for _, p := range passing(planesOf(tracks), at, terrain, wx.Air(at, clip.Start), spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)) {
 		fmt.Printf("  %s %-8s %-5s %-10s %6s away, match %.1f: %s\n", clock(p.when), p.name, p.kind, p.sort, distance(p.near), p.score, verdict(p.score))
 	}
-	a, err := solver.Solve(context.Background(), clip, tracks, terrain, wx.Air, nil)
+	a, err := solver.Solve(context.Background(), clip, 0, tracks, terrain, wx.Air, nil)
 	if err != nil {
 		return err
 	}

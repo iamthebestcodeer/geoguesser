@@ -62,8 +62,20 @@ type app struct {
 	total   *ui.Signal[int]
 	rounds  *ui.Signal[int]
 
+	opened  *ui.Signal[string]    // the file whose time is being asked for; empty if none
+	when    *ui.Signal[time.Time] // when it is thought to have been recorded
+	seconds *ui.Signal[float64]   // of that time
+	how     *ui.Signal[string]    // how sure of it: a name in sureness
+	where   *ui.Signal[string]    // where to look: nearHere or anywhere
+
+	file    string // the name of the opened file the round is of; empty for others
+	from    string // what the time first shown was taken from
+	clip    sound.Clip
 	round   *game.Round
 	planes  []plane
+	sky     *weather.Weather // of the round's day, if not the window's
+	skies   *weather.World   // of a round from anywhere
+	heard   []heard          // the curves of what the solver recognized, at its spot
 	hum     *sound.Ridges
 	tone    *sound.Ridges
 	passed  []pass // what came by the player's own recording, once its spot is known
@@ -75,6 +87,13 @@ type app struct {
 	backend audiocapture.Backend // nil for MyGo's own
 	wall    func() time.Time     // the clock recordings are stamped with
 	awake   func() func()        // keeps the computer from sleeping until the result is called
+	choose  func() (string, error)
+}
+
+// heard is a flight the solver recognized.
+type heard struct {
+	name string
+	fit
 }
 
 // plane is an aircraft of the round.
@@ -106,6 +125,11 @@ func newApp(store *flights.Store) *app {
 		redraw:  ui.NewSignal(0),
 		total:   ui.NewSignal(0),
 		rounds:  ui.NewSignal(0),
+		opened:  ui.NewSignal(""),
+		when:    ui.NewSignal(time.Time{}),
+		seconds: ui.NewSignal(0.0),
+		how:     ui.NewSignal(sureness[1].name),
+		where:   ui.NewSignal(nearHere),
 	}
 }
 
@@ -129,6 +153,7 @@ func runApp() error {
 	a.dir = dir
 	a.awake = func() func() { return mygo.Power.KeepAwake("Recording passing aircraft", false) }
 	a.backend = newBackend()
+	a.choose = chooseFile
 	a.tiles = newTiles(dir, func() { a.post(a.changed) })
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
@@ -218,6 +243,7 @@ func (a *app) clear() {
 		a.player = nil
 	}
 	a.round, a.planes, a.hum, a.tone, a.passed, a.picture = nil, nil, nil, nil, nil, nil
+	a.sky, a.skies, a.heard, a.file = nil, nil, nil, ""
 	a.answer, a.failure = solver.Answer{}, nil
 	a.pin.Set(geo.LatLon{})
 	a.picked.Set(0)
@@ -270,26 +296,69 @@ func (a *app) open(r game.Round) {
 func (a *app) solve(r game.Round) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
-	terrain, wx := a.terrain, a.weather
+	terrain, rough, air := a.terrain, a.roundWeather().Air, a.roundWeather().Air
+	area := geo.Region
+	if r.World {
+		area = geo.World
+		rough, air = (*weather.Weather)(nil).Air, a.skies.Air
+	}
+	planes, hum, tone := a.planes, a.hum, a.tone
 	go func() {
-		ans, err := solver.Solve(ctx, r.Clip, r.Tracks, terrain, wx.Air, func(f float64) {
+		progress := func(f float64) {
 			a.post(func() {
 				if ctx.Err() == nil {
 					a.solving.Update(func(v float64) float64 { return max(v, min(f, 0.99)) })
 				}
 			})
-		})
+		}
+		var ans solver.Answer
+		var err error
+		if r.Slack > solver.Sure || r.World {
+			ans, err = solver.SolveWide(ctx, r.Clip, r.Slack, r.Tracks, area, terrain, rough, air, progress)
+		} else {
+			ans, err = solver.Solve(ctx, r.Clip, r.Slack, r.Tracks, terrain, air, progress)
+		}
+		if err == nil && ans.Doubtful() {
+			err = errDoubtful
+			if r.Slack > 0 && ans.Clear >= solver.Weak && ans.Flights() < 2 {
+				err = errOneFlight
+			}
+		}
+		// Copies, for what is on screen still goes by the time first given.
+		h, t := *hum, *tone
+		var curves []heard
+		if err == nil {
+			h.Start += ans.Clock
+			t.Start += ans.Clock
+			above := air(ans.Spot, r.Clip.Start+ans.Clock+r.Clip.Duration()/2)
+			for _, m := range ans.Matches {
+				for _, p := range planes {
+					if p.track.Hex != m.Hex || slices.ContainsFunc(curves, func(c heard) bool { return c.name == m.Name }) {
+						continue
+					}
+					if f, ok := fitPlane(p, ans.Spot, terrain, above, &h, &t); ok {
+						f.pitch = m.Pitch
+						curves = append(curves, heard{m.Name, f})
+					}
+				}
+			}
+		}
 		a.post(func() {
 			if ctx.Err() != nil {
 				return // another round began
 			}
-			if err == nil && ans.Doubtful() {
-				err = errDoubtful
-			}
 			a.answer, a.failure = ans, err
+			if err == nil {
+				a.round.Clip.Start += ans.Clock
+				a.hum, a.tone, a.heard = &h, &t, curves
+			}
 			a.solving.Set(1)
 			if !r.Known && err == nil {
-				a.camera.Set(camera{ans.Spot, 12})
+				spots := []geo.LatLon{ans.Spot}
+				for _, g := range ans.Rivals() {
+					spots = append(spots, g.Spot)
+				}
+				a.camera.Set(frameAll(spots))
 			}
 			a.changed()
 		})
@@ -298,6 +367,16 @@ func (a *app) solve(r game.Round) {
 
 // errDoubtful stands in for an answer that would only mislead.
 var errDoubtful = errors.New("I couldn't make out an aircraft clearly enough to tell where this is")
+
+var errOneFlight = errors.New("I made out one aircraft, but without the exact time one is not enough to tell where this is")
+
+// roundWeather is the weather of the round's day.
+func (a *app) roundWeather() *weather.Weather {
+	if a.sky != nil {
+		return a.sky
+	}
+	return a.weather
+}
 
 // guess settles the round with the pin.
 func (a *app) guess() {
@@ -398,8 +477,7 @@ func (a *app) setMicrophones(found []audiocapture.Device) {
 	}
 }
 
-// record listens through the microphone until stopped. Recordings are only
-// ever made here, never loaded, so the app places its own user and no one else.
+// record listens through the microphone until stopped.
 func (a *app) record() {
 	a.clear()
 	a.phase.Set(recording)
@@ -548,7 +626,10 @@ func (a *app) fit(pin geo.LatLon, hex uint32) (fit, bool) {
 }
 
 func (a *app) airOver(at geo.LatLon) *sound.Air {
-	return a.weather.Air(at, a.round.Clip.Start+a.round.Clip.Duration()/2)
+	if a.skies != nil {
+		return a.skies.Known(at).Air(at, a.round.Clip.Start+a.round.Clip.Duration()/2)
+	}
+	return a.roundWeather().Air(at, a.round.Clip.Start+a.round.Clip.Duration()/2)
 }
 
 func fitPlane(p plane, at geo.LatLon, terrain *geo.Terrain, air *sound.Air, hum, tone *sound.Ridges) (fit, bool) {

@@ -27,18 +27,26 @@ func mix(a, b Vec, f float64) Vec {
 
 // Path is an unbroken stretch of a flight, resampled evenly.
 type Path struct {
-	Frame geo.Frame
-	Start float64 // unix seconds
-	pos   []Vec
-	vel   []Vec
+	Frame  geo.Frame
+	Start  float64 // unix seconds
+	step   float64 // seconds between samples
+	pos    []Vec
+	vel    []Vec
+	lo, hi Vec // the corners of the box it stays in
+}
+
+// Near tells whether any of the path may lie within so many metres of a place.
+func (p *Path) Near(at geo.LatLon, metres float64) bool {
+	x, y := p.Frame.XY(at)
+	return x > p.lo.X-metres && x < p.hi.X+metres && y > p.lo.Y-metres && y < p.hi.Y+metres
 }
 
 // End is the time of the last sample.
-func (p *Path) End() float64 { return p.Start + float64(len(p.pos)-1)*pathStep }
+func (p *Path) End() float64 { return p.Start + float64(len(p.pos)-1)*p.step }
 
 // At is where the aircraft was and how it moved, held at the ends.
 func (p *Path) At(t float64) (pos, vel Vec) {
-	i := (t - p.Start) / pathStep
+	i := (t - p.Start) / p.step
 	if i <= 0 {
 		return p.pos[0], p.vel[0]
 	}
@@ -52,7 +60,10 @@ func (p *Path) At(t float64) (pos, vel Vec) {
 
 // Paths splits a track at its gaps and smooths each stretch: cubic between the
 // reported positions, using the reported velocities.
-func Paths(points []flights.Point) []*Path {
+func Paths(points []flights.Point) []*Path { return PathsEvery(points, pathStep) }
+
+// PathsEvery is Paths with samples farther apart, which take less memory.
+func PathsEvery(points []flights.Point, step float64) []*Path {
 	var out []*Path
 	points = spaced(points)
 	for i := 0; i < len(points); {
@@ -61,7 +72,7 @@ func Paths(points []flights.Point) []*Path {
 			j++
 		}
 		if j-i >= 3 {
-			out = append(out, newPath(points[i:j]))
+			out = append(out, newPath(points[i:j], step))
 		}
 		i = j
 	}
@@ -81,9 +92,9 @@ func spaced(in []flights.Point) []flights.Point {
 	return out
 }
 
-func newPath(pts []flights.Point) *Path {
+func newPath(pts []flights.Point, step float64) *Path {
 	mid := pts[len(pts)/2]
-	p := &Path{Frame: geo.NewFrame(geo.LatLon{Lat: mid.Lat, Lon: mid.Lon}), Start: pts[0].T}
+	p := &Path{Frame: geo.NewFrame(geo.LatLon{Lat: mid.Lat, Lon: mid.Lon}), Start: pts[0].T, step: step}
 	at := func(q flights.Point) (Vec, Vec) {
 		x, y := p.Frame.XY(geo.LatLon{Lat: q.Lat, Lon: q.Lon})
 		return Vec{x, y, float64(q.Alt)}, Vec{float64(q.VE), float64(q.VN), float64(q.VU)}
@@ -91,7 +102,7 @@ func newPath(pts []flights.Point) *Path {
 	k := 0
 	a, va := at(pts[0])
 	b, vb := at(pts[1])
-	for t := p.Start; t <= pts[len(pts)-1].T; t += pathStep {
+	for t := p.Start; t <= pts[len(pts)-1].T; t += step {
 		for k < len(pts)-2 && t > pts[k+1].T {
 			k++
 			a, va = b, vb
@@ -104,6 +115,11 @@ func newPath(pts []flights.Point) *Path {
 		cub := func(a, va, b, vb float64) float64 { return h00*a + h10*h*va + h01*b + h11*h*vb }
 		p.pos = append(p.pos, Vec{cub(a.X, va.X, b.X, vb.X), cub(a.Y, va.Y, b.Y, vb.Y), lerp(a.Z, b.Z, f)})
 		p.vel = append(p.vel, mix(va, vb, f))
+	}
+	p.lo, p.hi = p.pos[0], p.pos[0]
+	for _, q := range p.pos {
+		p.lo.X, p.lo.Y = min(p.lo.X, q.X), min(p.lo.Y, q.Y)
+		p.hi.X, p.hi.Y = max(p.hi.X, q.X), max(p.hi.Y, q.Y)
 	}
 	return p
 }

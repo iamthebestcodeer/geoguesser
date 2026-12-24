@@ -26,21 +26,38 @@ func bench(args []string) error {
 	indoors := fs.Bool("indoors", false, "measure recordings made in a home instead")
 	fs.Float64Var(&game.IndoorNoise, "noise", game.IndoorNoise, "how loud that home is, against the aircraft")
 	fs.DurationVar(&game.Length, "length", game.Length, "how long the recordings are")
+	slack := fs.Float64("slack", 0, "seconds that the solver is told the time may be off by, as it then is")
+	day := fs.String("day", "", "take the flights of this day, such as 2026-09-08, from noon to midnight UTC, not the last hours'")
 	fs.Parse(args)
 	levels := []game.Level{game.Easy, game.Normal, game.Hard}
 	if *indoors {
 		levels = []game.Level{game.Indoors}
 	}
-	store, dir, err := openStore()
+	ctx := context.Background()
+	var store game.Source
+	dir, err := flights.DefaultDir()
+	if *day != "" {
+		var noon time.Time
+		if noon, err = time.Parse(time.DateOnly, *day); err != nil {
+			return err
+		}
+		noon = noon.Add(12 * time.Hour)
+		var d past
+		d.tracks, err = flights.Archive(ctx, dir, float64(noon.Unix()), float64(noon.Unix()+12*3600-1), nil)
+		d.from, d.to = noon, noon.Add(12*time.Hour)
+		store = d
+	} else {
+		store, dir, err = openStore()
+	}
 	if err != nil {
 		return err
 	}
-	terrain, err := geo.LoadTerrain(context.Background(), dir)
+	terrain, err := geo.LoadTerrain(ctx, dir)
 	if err != nil {
 		return err
 	}
 	from, to := store.Span()
-	wx, err := weather.Fetch(context.Background(), from, to.Add(2*time.Hour))
+	wx, err := weather.Fetch(ctx, from, to.Add(2*time.Hour))
 	if err != nil {
 		return err
 	}
@@ -56,7 +73,20 @@ func bench(args []string) error {
 			if err != nil {
 				return err
 			}
-			a, err := solver.Solve(context.Background(), r.Clip, worsen(r.Tracks, rng), terrain, wx.Air, nil)
+			var a solver.Answer
+			if *slack > 0 {
+				clip := r.Clip
+				clip.Start += (2*rng.Float64() - 1) * *slack
+				tracks := store.Between(clip.Start-*slack-solver.Before, clip.Start+clip.Duration()+*slack+15)
+				tracks = worsen(tracks, rng)
+				if *slack > solver.Sure {
+					a, err = solver.SolveWide(ctx, clip, *slack, tracks, geo.Region, terrain, wx.Air, wx.Air, nil)
+				} else {
+					a, err = solver.Solve(ctx, clip, *slack, tracks, terrain, wx.Air, nil)
+				}
+			} else {
+				a, err = solver.Solve(ctx, r.Clip, 0, worsen(r.Tracks, rng), terrain, wx.Air, nil)
+			}
 			took += a.Took
 			if err != nil {
 				fmt.Printf("  %-6s %2d: %v\n", level, i, err)
@@ -77,8 +107,17 @@ func bench(args []string) error {
 			if len(a.Others) > 0 {
 				next = a.Others[0].Score
 			}
-			fmt.Printf("  %-6s %2d: off %7.0f m  flights %d  score %5.1f, clear %5.1f, next %5.1f  %6d spots in %s\n",
-				level, i, d, len(a.Matches), a.Score, a.Clear, next, a.Tried, a.Took.Round(time.Millisecond))
+			said := ""
+			if a.Doubtful() {
+				said = ", refused"
+			} else if n := len(a.Rivals()); n > 0 {
+				said = fmt.Sprintf(", %d rivals", n)
+				if slices.ContainsFunc(a.Rivals(), func(g solver.Guess) bool { return geo.Distance(g.Spot, r.Spot) < 1000 }) {
+					said += " and right among them"
+				}
+			}
+			fmt.Printf("  %-6s %2d: off %7.0f m  flights %d  score %5.1f, clear %5.1f, next %5.1f  %6d spots in %s%s\n",
+				level, i, d, a.Flights(), a.Score, a.Clear, next, a.Tried, a.Took.Round(time.Millisecond), said)
 		}
 		slices.Sort(errs)
 		fmt.Printf("%s: median %.0f m; within 100 m %d, 300 m %d, 1 km %d of %d; right spot was a runner-up %d; %s each\n",
@@ -103,6 +142,28 @@ func worsen(in []flights.Track, rng *rand.Rand) []flights.Track {
 			c.Points = append(c.Points, p)
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+// past is a day from the archive to make rounds of.
+type past struct {
+	tracks   []flights.Track
+	from, to time.Time
+}
+
+func (d past) Span() (from, to time.Time) { return d.from, d.to }
+
+func (d past) Between(a, b float64) []flights.Track {
+	var out []flights.Track
+	for _, t := range d.tracks {
+		at := func(t0 float64) int {
+			i, _ := slices.BinarySearchFunc(t.Points, t0, func(p flights.Point, t float64) int { return cmpFloat(p.T, t) })
+			return i
+		}
+		if i, j := at(a), at(b); j > i {
+			out = append(out, flights.Track{Hex: t.Hex, Meta: t.Meta, Points: t.Points[i:j:j]})
+		}
 	}
 	return out
 }

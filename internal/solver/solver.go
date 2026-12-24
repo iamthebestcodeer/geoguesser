@@ -45,6 +45,7 @@ type Match struct {
 	Name  string
 	Pitch float64 // Hz
 	Score float64
+	Near  float64 // metres it passed away
 }
 
 // Guess is one possible spot.
@@ -55,6 +56,18 @@ type Guess struct {
 	// nothing, taken together. Many faint matches add to Score but not to this.
 	Clear   float64
 	Matches []Match
+	// Clock is how much later than stated the recording was made, in seconds.
+	Clock float64
+}
+
+// Flights is how many aircraft it recognized. One lost for a while is matched in
+// parts.
+func (g Guess) Flights() int {
+	seen := map[uint32]bool{}
+	for _, m := range g.Matches {
+		seen[m.Hex] = true
+	}
+	return len(seen)
 }
 
 // Answer is the solver's best guess and the runners-up, best first. A straight
@@ -64,6 +77,8 @@ type Answer struct {
 	Others []Guess
 	Took   time.Duration
 	Tried  int
+	// Slack is how far off the recording's time was allowed to be, in seconds.
+	Slack float64
 }
 
 // Doubtful reports whether the answer is no better than chance would give: set
@@ -71,17 +86,27 @@ type Answer struct {
 // to 16 with other spots close behind, before steady sounds were evened out, and
 // to nothing since. The faintest answers placed right come to 7 to 10. Score does
 // not tell them apart: six faint matches added up to 23.
+//
+// Without the time to a few seconds, one flight does not tell where along its
+// path the spot lies, unless it turned. Where several places fit, see Rivals.
 func (a Answer) Doubtful() bool {
-	return a.Clear < 8 || a.Clear < Weak && a.Tied()
+	return a.Clear < 8 || a.Clear < Weak && a.Tied() || a.Slack > Sure && a.Flights() < 2 && a.Tied()
 }
 
 // Weak is the Clear below which an answer may well be wrong.
-const Weak = 15
+const Weak = 18
+
+// Rivals are the other spots that fit nearly as well, best first.
+func (a Answer) Rivals() []Guess {
+	n := 0
+	for n < len(a.Others) && a.Others[n].Score > 0.85*a.Score {
+		n++
+	}
+	return a.Others[:n]
+}
 
 // Tied reports whether another spot fits nearly as well.
-func (a Answer) Tied() bool {
-	return len(a.Others) > 0 && a.Others[0].Score > 0.85*a.Score
-}
+func (a Answer) Tied() bool { return len(a.Rivals()) > 0 }
 
 // ErrNothing means no flight could be made out.
 var ErrNothing = errors.New("no aircraft in the flight data matches this recording")
@@ -108,7 +133,10 @@ func (r sheets) of(f *flight) (*sound.Ridges, *sound.Band) {
 
 type spot struct {
 	at    geo.LatLon
+	clock float64
 	score float32
+	by    []uint32 // the aircraft that speak for it, where known
+	main  [2]uint32
 }
 
 type search struct {
@@ -134,13 +162,38 @@ type buffers struct {
 	acc    []float32
 }
 
-// Solve searches the whole region. tracks must cover the clip and Before
-// seconds ahead of it. progress is called with 0 to 1 from many goroutines.
-func Solve(ctx context.Context, clip sound.Clip, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+// Solve searches the whole region for where a clip was recorded, at the time it
+// says or up to slack seconds from that, which should be no more than Sure. tracks
+// must cover the clip and Before seconds ahead of it, and slack each way. progress
+// is called with 0 to 1 from many goroutines.
+//
+// It searches twice: from the flights, which places a single one too, and from the
+// sound as SolveWide does, for at a wrong time no spot fits several aircraft.
+func Solve(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
+	began := time.Now()
+	if progress == nil {
+		progress = func(float64) {}
+	}
+	slack = max(slack, unsure)
+	a, err := SolveWide(ctx, clip, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(0.2 * f) })
+	if err != nil && !errors.Is(err, ErrNothing) {
+		return a, err
+	}
+	b, err := byGrid(ctx, clip, slack, tracks, terrain, air, func(f float64) { progress(0.2 + 0.8*f) })
+	if err != nil && !errors.Is(err, ErrNothing) {
+		return b, err
+	}
+	all := append([]Guess{a.Guess, b.Guess}, append(a.Others, b.Others...)...)
+	return conclude(all, Answer{Took: time.Since(began), Tried: a.Tried + b.Tried, Slack: slack})
+}
+
+// byGrid tries a grid of spots around every flight.
+func byGrid(ctx context.Context, clip sound.Clip, slack float64, tracks []flights.Track, terrain *geo.Terrain, air AirAt, progress func(float64)) (Answer, error) {
 	began := time.Now()
 	spec := sound.Analyze(clip)
 	s := &search{
 		start: spec.Start, frames: len(spec.Frames), terrain: terrain,
+		detectHum: leastDetect, detectTone: leastDetect,
 	}
 	if s.frames == 0 {
 		return Answer{}, errors.New("the recording is too short")
@@ -167,6 +220,104 @@ func Solve(ctx context.Context, clip sound.Clip, tracks []flights.Track, terrain
 
 	// First every spot on a coarse grid around each flight, with lines widened
 	// to forgive the spacing.
+	coarse := sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
+	best, tried := s.scan(ctx, coarse, bufs, func(f float64) { progress(0.8 * f) })
+	if ctx.Err() != nil {
+		return Answer{}, ctx.Err()
+	}
+	if len(best) == 0 {
+		return Answer{Took: time.Since(began), Tried: tried}, ErrNothing
+	}
+	var hums, tones, all []spot
+	for _, l := range best {
+		if all = append(all, l.spot); l.f.tone {
+			tones = append(tones, l.spot)
+		} else {
+			hums = append(hums, l.spot)
+		}
+	}
+	// Several flights that each fit fairly well say more than one that fits
+	// better, so spots are also picked by all their flights.
+	sound.Parallel(len(all), func(w, i int) {
+		if ctx.Err() != nil {
+			return
+		}
+		all[i].score = 0
+		for k := range s.flights {
+			f := &s.flights[k]
+			if v, _, _ := s.match(coarse, f, all[i].at, &bufs[w]); v > s.detect(f) {
+				all[i].score += v - s.detect(f)/2
+			}
+		}
+	})
+	// Hums and tones are picked apart, or the many jets would crowd out the rest.
+	picked := distinct(hums, candidates)
+	for _, more := range [][]spot{distinct(tones, whining), distinct(all, together)} {
+		for _, c := range more {
+			if !slices.ContainsFunc(picked, func(o spot) bool { return o.at == c.at }) {
+				picked = append(picked, c)
+			}
+		}
+	}
+
+	// Then the promising ones closely, against every flight at once.
+	fine := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	guesses := make([]Guess, len(picked))
+	var done atomic.Int64
+	sound.Parallel(len(picked), func(w, i int) {
+		if ctx.Err() != nil {
+			return
+		}
+		guesses[i] = s.refine(fine, picked[i].at, &bufs[w])
+		progress(0.8 + 0.2*float64(done.Add(1))/float64(len(picked)))
+	})
+	if ctx.Err() != nil {
+		return Answer{}, ctx.Err()
+	}
+	if slack > 0 {
+		slices.SortFunc(guesses, func(a, b Guess) int { return cmp(b.Score, a.Score) })
+		sound.Parallel(min(len(guesses), timed), func(w, i int) {
+			// One flight alone fits as well at any clock, somewhere along its path.
+			if ctx.Err() == nil && guesses[i].Flights() > 1 {
+				guesses[i] = s.time(fine, guesses[i], slack, &bufs[w])
+			}
+		})
+	}
+	return conclude(guesses, Answer{Took: time.Since(began), Tried: tried, Slack: slack})
+}
+
+// conclude fills in the answer: the best guess, and others elsewhere.
+func conclude(guesses []Guess, a Answer) (Answer, error) {
+	slices.SortFunc(guesses, func(a, b Guess) int { return cmp(b.Score, a.Score) })
+	var kept []Guess
+	for _, g := range guesses {
+		if len(g.Matches) > 0 && !slices.ContainsFunc(kept, func(k Guess) bool { return geo.Distance(k.Spot, g.Spot) < apart }) {
+			kept = append(kept, g)
+		}
+	}
+	if len(kept) == 0 {
+		return a, ErrNothing
+	}
+	a.Guess, a.Others = kept[0], kept[1:min(len(kept), 5)]
+	return a, nil
+}
+
+// at is the search with the recording made that much later.
+func (s *search) at(clock float64) *search {
+	c := *s
+	c.start += clock
+	return &c
+}
+
+// lead is a spot where one flight fits.
+type lead struct {
+	f *flight
+	spot
+}
+
+// scan tries every spot on a coarse grid around each flight, and returns the best
+// of each and how many it tried. It also sets what counts as recognizing one.
+func (s *search) scan(ctx context.Context, r sheets, bufs []buffers, progress func(float64)) ([]lead, int) {
 	type job struct {
 		f    *flight
 		x, y float64
@@ -176,7 +327,6 @@ func Solve(ctx context.Context, clip sound.Clip, tracks []flights.Track, terrain
 		f := &s.flights[i]
 		s.grid(f, func(x, y float64) { jobs = append(jobs, job{f, x, y}) })
 	}
-	coarse := sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
 	scores := make([]float32, len(jobs))
 	var done atomic.Int64
 	sound.Parallel(len(jobs), func(w, i int) {
@@ -184,17 +334,11 @@ func Solve(ctx context.Context, clip sound.Clip, tracks []flights.Track, terrain
 			return
 		}
 		j := jobs[i]
-		at := j.f.path.Frame.LatLon(j.x, j.y)
-		scores[i], _, _ = s.match(coarse, j.f, at, &bufs[w])
-		if n := done.Add(1); n%512 == 0 && progress != nil {
-			progress(0.8 * float64(n) / float64(len(jobs)))
+		scores[i], _, _ = s.match(r, j.f, j.f.path.Frame.LatLon(j.x, j.y), &bufs[w])
+		if n := done.Add(1); n%512 == 0 {
+			progress(float64(n) / float64(len(jobs)))
 		}
 	})
-	if ctx.Err() != nil {
-		return Answer{}, ctx.Err()
-	}
-	// Nearly every spot tried is wrong, so what most of them reach is what
-	// this clip gives for nothing.
 	usual := func(tone bool) float32 {
 		var all []float32
 		for i, v := range scores {
@@ -208,77 +352,23 @@ func Solve(ctx context.Context, clip sound.Clip, tracks []flights.Track, terrain
 		}
 		return max(leastDetect, all[len(all)*9/10])
 	}
+	// Nearly every spot tried is wrong, so what most of them reach is what
+	// this clip gives for nothing.
 	s.detectHum, s.detectTone = usual(false), usual(true)
-	var best []spot
-	numHums := 0 // which come first
+	var out []lead
 	for i := 0; i < len(jobs); {
 		var near []spot
 		f := jobs[i].f
 		for ; i < len(jobs) && jobs[i].f == f; i++ {
 			if scores[i] > s.detect(f) {
-				near = append(near, spot{f.path.Frame.LatLon(jobs[i].x, jobs[i].y), scores[i]})
+				near = append(near, spot{at: f.path.Frame.LatLon(jobs[i].x, jobs[i].y), score: scores[i]})
 			}
 		}
-		best = append(best, distinct(near, perPath)...)
-		if !f.tone {
-			numHums = len(best)
+		for _, o := range distinct(near, perPath) {
+			out = append(out, lead{f, o})
 		}
 	}
-	if len(best) == 0 {
-		return Answer{Took: time.Since(began), Tried: len(jobs)}, ErrNothing
-	}
-	// Several flights that each fit fairly well say more than one that fits
-	// better, so spots are also picked by all their flights.
-	sums := slices.Clone(best)
-	sound.Parallel(len(sums), func(w, i int) {
-		sums[i].score = 0
-		for k := range s.flights {
-			f := &s.flights[k]
-			if v, _, _ := s.match(coarse, f, sums[i].at, &bufs[w]); v > s.detect(f) {
-				sums[i].score += v - s.detect(f)/2
-			}
-		}
-	})
-	// Hums and tones are picked apart, or the many jets would crowd out the rest.
-	hums, tones := slices.Clone(best[:numHums]), slices.Clone(best[numHums:])
-	best = distinct(hums, candidates)
-	for _, more := range [][]spot{distinct(tones, whining), distinct(sums, together)} {
-		for _, c := range more {
-			if !slices.ContainsFunc(best, func(o spot) bool { return o.at == c.at }) {
-				best = append(best, c)
-			}
-		}
-	}
-
-	// Then the promising ones closely, against every flight at once.
-	fine := sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
-	guesses := make([]Guess, len(best))
-	done.Store(0)
-	sound.Parallel(len(best), func(w, i int) {
-		if ctx.Err() != nil {
-			return
-		}
-		guesses[i] = s.refine(fine, best[i].at, &bufs[w])
-		if progress != nil {
-			progress(0.8 + 0.2*float64(done.Add(1))/float64(len(best)))
-		}
-	})
-	if ctx.Err() != nil {
-		return Answer{}, ctx.Err()
-	}
-	slices.SortFunc(guesses, func(a, b Guess) int { return cmp(b.Score, a.Score) })
-	var kept []Guess
-	for _, g := range guesses {
-		if len(g.Matches) > 0 && !slices.ContainsFunc(kept, func(k Guess) bool { return geo.Distance(k.Spot, g.Spot) < apart }) {
-			kept = append(kept, g)
-		}
-	}
-	a := Answer{Took: time.Since(began), Tried: len(jobs)}
-	if len(kept) == 0 {
-		return a, ErrNothing
-	}
-	a.Guess, a.Others = kept[0], kept[1:min(len(kept), 5)]
-	return a, nil
+	return out, len(jobs)
 }
 
 func newFlight(t flights.Track, p *sound.Path, clip sound.Clip, air AirAt) flight {
@@ -305,7 +395,7 @@ func distinct(in []spot, n int) []spot {
 		if len(out) == n {
 			break
 		}
-		if !slices.ContainsFunc(out, func(o spot) bool { return geo.Distance(o.at, c.at) < apart }) {
+		if !slices.ContainsFunc(out, func(o spot) bool { return math.Abs(o.clock-c.clock) < 4 && geo.Distance(o.at, c.at) < apart }) {
 			out = append(out, c)
 		}
 	}
@@ -421,6 +511,7 @@ type found struct {
 	f     *flight
 	score float32
 	pitch int
+	near  float64
 }
 
 // judge scores a spot against every flight in earshot. The clearest is taken
@@ -441,8 +532,8 @@ func (s *search) judge(r sheets, at geo.LatLon, b *buffers) (float64, []found) {
 		var top found
 		k := -1
 		for i, f := range left {
-			if v, p, _ := s.match(r, f, at, b); k < 0 || v-s.detect(f) > top.score-s.detect(top.f) {
-				top, k = found{f, v, p}, i
+			if v, p, near := s.match(r, f, at, b); k < 0 || v-s.detect(f) > top.score-s.detect(top.f) {
+				top, k = found{f, v, p, near}, i
 			}
 		}
 		if k < 0 || top.score < s.detect(top.f) {
@@ -478,8 +569,8 @@ func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
 		var top found
 		for i := range s.flights {
 			f := &s.flights[i]
-			if v, p, _ := s.match(r, f, at, b); v > top.score {
-				top = found{f, v, p}
+			if v, p, near := s.match(r, f, at, b); v > top.score {
+				top = found{f, v, p, near}
 			}
 		}
 		if top.f == nil {
@@ -498,20 +589,23 @@ func (s *search) refine(r sheets, at geo.LatLon, b *buffers) Guess {
 	for _, m := range all {
 		_, band := r.of(m.f)
 		g.Clear += float64(m.score - s.detect(m.f))
-		g.Matches = append(g.Matches, Match{m.f.track.Hex, m.f.track.Name(), band.Hz(m.pitch), float64(m.score)})
+		g.Matches = append(g.Matches, Match{m.f.track.Hex, m.f.track.Name(), band.Hz(m.pitch), float64(m.score), m.near})
 	}
 	return g
 }
 
+// sum is how well some flights fit at a spot together.
+func (s *search) sum(r sheets, at geo.LatLon, in []found, b *buffers) (v float32) {
+	for _, m := range in {
+		x, _, _ := s.match(r, m.f, at, b)
+		v += x
+	}
+	return v
+}
+
 // climb moves the spot to where the flights fit best.
 func (s *search) climb(r sheets, at geo.LatLon, in []found, steps []float64, b *buffers) geo.LatLon {
-	sum := func(p geo.LatLon) (v float32) {
-		for _, m := range in {
-			x, _, _ := s.match(r, m.f, p, b)
-			v += x
-		}
-		return v
-	}
+	sum := func(p geo.LatLon) float32 { return s.sum(r, p, in, b) }
 	best := sum(at)
 	for _, step := range steps {
 		for range 6 {

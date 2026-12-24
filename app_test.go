@@ -199,7 +199,7 @@ func TestRound(t *testing.T) {
 func testRound(store *flights.Store, at float64) game.Round {
 	rng := rand.New(rand.NewPCG(5, 5))
 	spot := geo.LatLon{Lat: 40.6, Lon: -74.3}
-	return game.Record(store.Between(at-40, at+165), spot, at, geo.FlatTerrain(), (*weather.Weather)(nil).Air, game.Easy, rng)
+	return game.Record(store.Between(at-40, at+game.Length.Seconds()+15), spot, at, geo.FlatTerrain(), (*weather.Weather)(nil).Air, game.Easy, rng)
 }
 
 func TestMapZoomKeepsPlace(t *testing.T) {
@@ -282,13 +282,13 @@ func TestRecordOwn(t *testing.T) {
 	if a.picked.Peek() != a.passed[0].hex {
 		t.Errorf("picked %x", a.picked.Peek())
 	}
-	// The recording is kept, but not where it was made.
+	// The recording is kept as the computer's clock had it, but not where it was made.
 	kept, _, err := loadLast(a.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept.Start != a.round.Clip.Start || len(kept.Samples) != len(a.round.Clip.Samples) {
-		t.Errorf("kept %d samples from %f, want %d from %f", len(kept.Samples), kept.Start, len(a.round.Clip.Samples), a.round.Clip.Start)
+	if start := a.round.Clip.Start - a.answer.Clock; math.Abs(kept.Start-start) > 0.001 || len(kept.Samples) != len(a.round.Clip.Samples) {
+		t.Errorf("kept %d samples from %f, want %d from %f", len(kept.Samples), kept.Start, len(a.round.Clip.Samples), start)
 	}
 	if files, _ := os.ReadDir(lastDir(a.dir)); len(files) != 2 {
 		t.Errorf("left %v", files)

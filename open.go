@@ -1,0 +1,324 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/audio"
+
+	"geoguesser/internal/flights"
+	"geoguesser/internal/game"
+	"geoguesser/internal/solver"
+	"geoguesser/internal/sound"
+	"geoguesser/internal/weather"
+)
+
+// openRate is what opened files are reduced to: all that aircraft are looked for
+// by lies far below.
+const openRate = 8000
+
+// openAudio reads a sound or video file, up to the longest that is searched.
+// FFmpeg reads the most kinds; without it, what MyGo can.
+func openAudio(ctx context.Context, name string) (sound.Clip, error) {
+	c := sound.Clip{Rate: openRate}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		if c, err = decode(name); err != nil {
+			return c, fmt.Errorf("%w; installing ffmpeg lets more kinds be opened", err)
+		}
+	} else {
+		cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error", "-i", "file:"+name, "-map", "0:a:0", "-ac", "1",
+			"-ar", strconv.Itoa(openRate), "-t", strconv.Itoa(int(maxRecord.Seconds())), "-f", "f32le", "-")
+		var out, trouble bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &trouble
+		if err := cmd.Run(); err != nil && out.Len() == 0 {
+			if ctx.Err() != nil {
+				return c, ctx.Err()
+			}
+			return c, errors.New("there is no sound in it that can be read")
+		}
+		raw := out.Bytes()
+		c.Samples = make([]float32, len(raw)/4)
+		for i := range c.Samples {
+			c.Samples[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4:]))
+		}
+	}
+	if c.Duration() < minRecord.Seconds() {
+		return c, fmt.Errorf("it is too short: at least %d seconds are needed", int(minRecord.Seconds()))
+	}
+	return c, nil
+}
+
+// decode reads what MyGo knows, mixed down to one channel.
+func decode(name string) (sound.Clip, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return sound.Clip{}, err
+	}
+	defer f.Close()
+	d, _, err := audio.NewDecoder(f)
+	if err != nil {
+		return sound.Clip{}, err
+	}
+	n := d.Channels()
+	c := sound.Clip{Rate: d.SampleRate()}
+	buf := make([]float32, n*(1<<14))
+	for len(c.Samples) < int(maxRecord.Seconds())*c.Rate {
+		k, err := d.Read(buf)
+		for i := 0; i+n <= k; i += n {
+			var sum float32
+			for _, v := range buf[i : i+n] {
+				sum += v
+			}
+			c.Samples = append(c.Samples, sum/float32(n))
+		}
+		if err == io.EOF || err == nil && k == 0 {
+			return c, nil
+		}
+		if err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
+
+// inName finds a date and time in a file's name, as recorders and phones put
+// there: 20240408_180900, 2026-12-23 14.05.33 and the like.
+var inName = regexp.MustCompile(`(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)[-_ T.]*(?:at )?([0-2]\d)[-_.:h]?([0-5]\d)[-_.:m]?([0-5]\d)`)
+
+// madeAt guesses when a file's recording began, and says what from.
+func madeAt(name string, length time.Duration) (time.Time, string) {
+	base := filepath.Base(name)
+	if m := inName.FindStringSubmatch(base); m != nil {
+		zone := time.Local
+		if strings.HasPrefix(base, "PXL_") { // Pixel phones name by universal time
+			zone = time.UTC
+		}
+		if t, err := time.ParseInLocation("20060102150405", strings.Join(m[1:], ""), zone); err == nil {
+			return t.Local(), "the file's name"
+		}
+	}
+	if out, err := exec.Command("ffprobe", "-v", "quiet", "-of", "json", "-show_entries", "format_tags=creation_time", "file:"+name).Output(); err == nil {
+		var p struct {
+			Format struct {
+				Tags struct {
+					Made time.Time `json:"creation_time"`
+				}
+			}
+		}
+		if json.Unmarshal(out, &p) == nil && p.Format.Tags.Made.Year() > 2000 {
+			return p.Format.Tags.Made.Local(), "what the file says"
+		}
+	}
+	if st, err := os.Stat(name); err == nil {
+		return st.ModTime().Add(-length), "when the file was saved"
+	}
+	return time.Now().Add(-length), ""
+}
+
+// sureness is how far off the time of a recording may be.
+var sureness = []struct {
+	name  string
+	slack float64 // seconds
+}{
+	{"to 10 seconds", 10},
+	{"to 2 minutes", 120},
+	{"to 10 minutes", 600},
+	{"to half an hour", 1800},
+	{toTheDay, day / 2},
+}
+
+const (
+	day      = 24 * 3600.0
+	toTheDay = "to the day"
+
+	nearHere = "around New York and New Jersey"
+	anywhere = "anywhere in the world"
+)
+
+func chooseFile() (string, error) {
+	names, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title: "Open a recording",
+		Filters: []mygo.FileFilter{
+			{Name: "Sound and video", MIMETypes: []string{"audio/*", "video/*"}},
+			{Name: "All files", Extensions: []string{"*"}},
+		},
+	})
+	if err != nil || len(names) == 0 {
+		return "", err
+	}
+	return names[0], nil
+}
+
+// pick lets the player choose a recording.
+func (a *app) pick() {
+	go func() {
+		name, err := a.choose()
+		if err != nil {
+			a.post(func() { a.message.Set("Opening a file: " + err.Error()) })
+		} else if name != "" {
+			a.load(name)
+		}
+	}()
+}
+
+// load reads a recording and asks when it was made. It runs off the UI thread.
+func (a *app) load(name string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.post(func() {
+		a.clear()
+		a.cancel = cancel
+		a.phase.Set(preparing)
+		a.message.Set("Reading " + filepath.Base(name))
+	})
+	clip, err := openAudio(ctx, name)
+	at, from := madeAt(name, time.Duration(clip.Duration()*float64(time.Second)))
+	a.post(func() {
+		if ctx.Err() != nil {
+			return
+		}
+		a.phase.Set(idle)
+		if err != nil {
+			a.message.Set(filepath.Base(name) + ": " + err.Error())
+			return
+		}
+		a.message.Set("")
+		a.clip, a.from = clip, from
+		a.when.Set(at)
+		a.seconds.Set(float64(at.Second()))
+		a.opened.Set(filepath.Base(name))
+	})
+}
+
+// stated is the time the player settled on.
+func (a *app) stated() time.Time {
+	t := a.when.Peek()
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), int(a.seconds.Peek()), 0, t.Location())
+}
+
+// search looks for where the opened recording was made, around the time stated.
+func (a *app) search() {
+	name, slack := a.opened.Peek(), 0.0
+	for _, w := range sureness {
+		if w.name == a.how.Peek() {
+			slack = w.slack
+		}
+	}
+	clip, world := a.clip, a.where.Peek() == anywhere
+	at := a.stated()
+	if slack == day/2 { // whatever the time says
+		at = time.Date(at.Year(), at.Month(), at.Day(), 12, 0, 0, 0, at.Location())
+	}
+	clip.Start = float64(at.Unix())
+	a.opened.Set("")
+	a.clip = sound.Clip{}
+	a.clear()
+	a.phase.Set(preparing)
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	tell := func(text string) {
+		a.post(func() {
+			if ctx.Err() == nil {
+				a.message.Set(text)
+			}
+		})
+	}
+	go func() {
+		from, to := clip.Start-slack-solver.Before, clip.Start+clip.Duration()+slack+15
+		tracks, sky, err := a.flightsOf(ctx, from, to, world, tell)
+		if err != nil {
+			a.post(func() {
+				if ctx.Err() == nil {
+					a.phase.Set(idle)
+					a.message.Set("Flights: " + err.Error() + ".")
+				}
+			})
+			return
+		}
+		a.post(func() {
+			if ctx.Err() == nil {
+				a.message.Set("")
+				a.sky, a.file = sky, name
+				if world {
+					a.skies = weather.NewWorld(ctx, time.Unix(int64(from), 0).Add(-time.Hour), time.Unix(int64(to), 0).Add(2*time.Hour))
+				}
+			}
+		})
+		if ctx.Err() == nil {
+			a.open(game.Round{Clip: clip, Tracks: tracks, Slack: slack, World: world})
+		}
+	}()
+}
+
+// flightsOf returns what flew from one unix time to another, and the weather if
+// it is not that of the last hours, which the app has.
+func (a *app) flightsOf(ctx context.Context, from, to float64, world bool, tell func(string)) ([]flights.Track, *weather.Weather, error) {
+	now := float64(a.wall().Unix())
+	if from > now {
+		return nil, nil, errors.New("that time has not come yet")
+	}
+	first, last := a.store.Span()
+	if !world && !first.IsZero() && from >= float64(first.Unix()) && min(to, now-10) <= float64(last.Unix()) {
+		if tracks := a.store.Between(from, to); len(tracks) > 0 {
+			return tracks, nil, nil
+		}
+	}
+	tell("Looking for that day's flights")
+	// The weather of an old day is slow to come too, so ask for it right away.
+	type reply struct {
+		w   *weather.Weather
+		err error
+	}
+	sky := make(chan reply, 1)
+	if !world {
+		go func() {
+			w, err := weather.Fetch(ctx, time.Unix(int64(from), 0).Add(-time.Hour), time.Unix(int64(to), 0).Add(2*time.Hour))
+			sky <- reply{w, err}
+		}()
+	}
+	shown := -1
+	get := flights.Archive
+	if world {
+		get = flights.ArchiveWorld
+	}
+	tracks, err := get(ctx, a.dir, from, to, func(f float64) {
+		if p := int(f * 100); p != shown {
+			shown = p
+			tell(fmt.Sprintf("Going through that day's flights: %d%%. They are some gigabytes, once for each day.", p))
+		}
+	})
+	if err != nil {
+		if errors.Is(err, flights.ErrNotArchived) && now-to < 36*3600 {
+			err = errors.New("this app was not running then, and that day is not in the public archive yet. Try again tomorrow")
+			if world {
+				err = errors.New("the world's flights of that day are not public yet. Try again tomorrow, or look around New York only")
+			}
+		}
+		return nil, nil, err
+	}
+	if len(tracks) == 0 {
+		return nil, nil, errors.New("none are known around here at that time")
+	}
+	if world {
+		return tracks, nil, nil
+	}
+	tell("Getting that day's weather")
+	got := <-sky
+	if got.err != nil && ctx.Err() == nil {
+		a.post(func() { a.air.Set("No weather data for that day: the answer will be less exact.") })
+	}
+	return tracks, got.w, ctx.Err()
+}

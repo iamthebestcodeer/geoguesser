@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"math"
 	"slices"
 
 	"geoguesser/internal/flights"
@@ -49,4 +50,47 @@ func Clock(clip sound.Clip, tracks []flights.Track, at geo.LatLon, terrain *geo.
 	}
 	slices.SortFunc(out, func(a, b Fit) int { return cmp(b.Score, a.Score) })
 	return out[:min(len(out), 6)]
+}
+
+const (
+	Sure   = 10.0 // seconds of slack that one flight, and Solve, can do with
+	spare  = 2.0  // seconds beyond the slack that the clock may be moved for a better fit
+	unsure = 1.0  // seconds that any clock may be off
+	timed  = 16   // guesses whose clock is worked out closely
+)
+
+// time improves a guess's clock together with its spot, by the flights it has.
+func (s *search) time(r sheets, g Guess, slack float64, b *buffers) Guess {
+	_, in := s.at(g.Clock).judge(r, g.Spot, b)
+	if len(in) == 0 {
+		return g
+	}
+	at, clock, fits := g.Spot, g.Clock, s.at(g.Clock).sum(r, g.Spot, in, b)
+	for _, step := range []float64{2, 1, 0.5, 0.25} {
+		for range 5 {
+			moved := false
+			for _, by := range []float64{-step, step} {
+				if math.Abs(clock+by) > slack+spare {
+					continue
+				}
+				c := s.at(clock + by)
+				p := c.climb(r, at, in, []float64{40 * step, 10 * step}, b)
+				if v := c.sum(r, p, in, b); v > fits {
+					at, clock, fits, moved = p, clock+by, v, true
+					break
+				}
+			}
+			if !moved {
+				break
+			}
+		}
+	}
+	if clock == g.Clock {
+		return g
+	}
+	if n := s.at(clock).refine(r, at, b); n.Score > g.Score {
+		n.Clock = clock
+		return n
+	}
+	return g
 }

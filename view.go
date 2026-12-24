@@ -91,6 +91,19 @@ func (a *app) view() {
 					a.record()
 				}
 			})
+			ui.Button(func() string {
+				if a.phase.Get() == preparing {
+					return "Cancel"
+				}
+				return "Open recording"
+			}).Disabled(func() bool { return !a.ready.Get() || a.phase.Get() == recording }).OnClick(func() {
+				if a.phase.Peek() == preparing {
+					a.clear()
+					a.phase.Set(idle)
+				} else {
+					a.pick()
+				}
+			})
 			ui.PrimaryButton("New round").Disabled(func() bool {
 				p := a.phase.Get()
 				return !a.ready.Get() || p == preparing || p == recording
@@ -101,6 +114,64 @@ func (a *app) view() {
 			ui.Column().Style(side).Children(a.sidebar)
 		})
 		a.spectrogramView()
+	}).OnFileDrop(func(names []string) {
+		if p := a.phase.Peek(); len(names) > 0 && a.ready.Peek() && p != recording && p != preparing {
+			go a.load(names[0])
+		}
+	})
+	asking := ui.NewSignal(false)
+	ui.Effect(func() { asking.Set(a.opened.Get() != "") })
+	ui.Effect(func() {
+		if !asking.Get() { // closed with Escape too
+			a.opened.Set("")
+		}
+	})
+	ui.Dialog(asking, func(panel ui.Element) {
+		panel.Style(s.Width(430), s.Gap(14))
+		a.askWhen()
+	})
+}
+
+// askWhen asks when the opened recording was made.
+func (a *app) askWhen() {
+	ui.Text("When do you think this was recorded?").Style(heading)
+	about := a.opened.Peek() + ", " + clock(a.clip.Duration()) + " long."
+	if a.from != "" {
+		about += " The time below is from " + a.from + ". Correct it if you know better."
+	}
+	ui.Text(about).Style(body)
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.DateInput(a.when).Label("Date")
+		ui.TimeInput(a.when).Label("Time it began")
+		ui.NumberInput(a.seconds, 0, 59, 1).Label("Seconds").Style(s.Width(110))
+		ui.Text("s").Style(body)
+	})
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text("Right").Style(strong)
+		var ways []string
+		for _, w := range sureness {
+			ways = append(ways, w.name)
+		}
+		ui.Select(a.how, ways).Label("How sure").Style(s.Width(150))
+	})
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text("Look").Style(strong)
+		ui.Select(a.where, []string{nearHere, anywhere}).Label("Where to look").Style(s.Width(280))
+	})
+	ui.Text("When it began, in this computer's time zone. The app works out the exact time from the aircraft. The less sure you are, the longer it takes, and the more aircraft it needs to hear.").Style(body)
+	tooWide := func() bool { return a.where.Get() == anywhere && a.how.Get() == toTheDay }
+	ui.Text(func() string {
+		if tooWide() {
+			return "To look worldwide, the time has to be known to half an hour."
+		}
+		if a.where.Get() == anywhere {
+			return "Worldwide only works for yesterday and before, and downloads about 4 GB."
+		}
+		return "For recordings from before the last six hours, about 4 GB of flights are downloaded, once for each day."
+	}).Style(body)
+	ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
+		ui.Button("Cancel").OnClick(func() { a.opened.Set("") })
+		ui.PrimaryButton("Find where").Disabled(tooWide).OnClick(a.search)
 	})
 }
 
@@ -140,12 +211,25 @@ func (a *app) sidebar() {
 }
 
 func (a *app) guessPanel() {
-	at := time.Unix(int64(a.round.Clip.Start), 0)
+	at := time.Unix(int64(math.Round(a.round.Clip.Start)), 0)
 	ui.Text("Recorded at " + at.Format("15:04:05")).Style(heading)
-	if a.round.Known {
+	if a.file != "" {
+		ui.Text(a.file + ", " + at.Format("Monday 2 January 2006")).Style(strong)
+		ui.Text(func() string {
+			if a.solving.Get() < 1 {
+				return "The solver is looking for where this was. If you know, mark it to see how close it comes."
+			}
+			return "If you know where this was, mark it to see how close the solver came."
+		}).Style(body)
+	} else if a.round.Known {
 		ui.Text("1. Find a falling line in the recording below, and drag there.\n2. Choose a propeller aircraft (amber) that was passing something at that moment.\n3. Click the map to place your pin. The curve that aircraft makes there is drawn over the recording: move the pin until they agree.").Style(body)
 	} else {
-		ui.Text("The solver is looking for you. Mark where you really are to see how close it came.").Style(body)
+		ui.Text(func() string {
+			if a.solving.Get() < 1 {
+				return "The solver is looking for you. Mark where you really are to see how close it comes."
+			}
+			return "Mark where you really are to see how close the solver came."
+		}).Style(body)
 	}
 	ui.Dynamic(func() {
 		if p, ok := a.plane(a.picked.Get()); ok {
@@ -167,7 +251,9 @@ func (a *app) guessPanel() {
 		}
 	})
 	text := "Guess here"
-	if !a.round.Known {
+	if a.file != "" {
+		text = "It was here"
+	} else if !a.round.Known {
 		text = "I am here"
 	}
 	ui.PrimaryButton(text).Style(s.Width(s.Fill)).
@@ -236,19 +322,54 @@ func (a *app) solverResult(known bool) {
 		ui.Text("Solver: "+distance(geo.Distance(a.answer.Spot, a.round.Spot))+" off").
 			Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(robot))
 	}
-	var names []string // a flight lost for a while is matched in parts
-	for _, m := range a.answer.Matches {
+	ui.Text("It recognized " + strings.Join(aircraft(a.answer.Guess), ", ") + ". Their curves are drawn in blue over the recording.").Style(body)
+	if a.round.Slack > 0 {
+		off := "at the time you gave"
+		if c := int(math.Round(math.Abs(a.answer.Clock))); c > 0 {
+			off = clock(float64(c)) + map[bool]string{true: " later", false: " earlier"}[a.answer.Clock > 0] + " than you gave"
+		}
+		ui.Text("It began at " + time.Unix(int64(math.Round(a.round.Clip.Start)), 0).Format("15:04:05") + ", " + off + ".").Label("Clock").Style(strong)
+	}
+	if a.answer.Clear < solver.Weak {
+		ui.Text("This is a weak match, and may well be wrong.").Style(strong)
+	}
+	if rivals := a.answer.Rivals(); len(rivals) > 0 {
+		ui.Text(fmt.Sprintf("It could be any of these %d places", len(rivals)+1)).Style(heading)
+		if a.answer.Slack > solver.Sure {
+			// Of so many times and places, some fit by chance.
+			ui.Text("None of them stands out, so it may be somewhere else altogether. A longer recording or a surer time helps.").Style(body)
+		}
+		for i, g := range append([]solver.Guess{a.answer.Guess}, rivals...) {
+			about := strings.Join(aircraft(g), ", ") + fmt.Sprintf(" at %.4f, %.4f", g.Spot.Lat, g.Spot.Lon)
+			if i > 0 {
+				about += ", " + distance(geo.Distance(g.Spot, a.answer.Spot)) + " from 1"
+			}
+			fits := "Fits best"
+			if i > 0 {
+				fits = fmt.Sprintf("Fits %.0f%% as well", 100*g.Score/a.answer.Score)
+			}
+			if known {
+				fits += ", " + distance(geo.Distance(g.Spot, a.round.Spot)) + " off"
+			}
+			ui.ButtonBase().Label(fmt.Sprintf("Show place %d", i+1)).Style(s.Width(s.Fill)).OnClick(func() { a.camera.Set(camera{g.Spot, 12}) }).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+					ui.Text(fmt.Sprintf("%d. %s", i+1, fits)).Style(strong)
+					ui.Text(about).Style(s.FontSize(12), s.TextColor(faint))
+				})
+			})
+		}
+	}
+}
+
+// aircraft names those that a place rests on. One lost for a while is matched in
+// parts.
+func aircraft(g solver.Guess) (names []string) {
+	for _, m := range g.Matches {
 		if !slices.Contains(names, m.Name) {
 			names = append(names, m.Name)
 		}
 	}
-	ui.Text("It recognized " + strings.Join(names, ", ") + ".").Style(body)
-	if a.answer.Clear < solver.Weak {
-		ui.Text("This is a weak match, and may well be wrong.").Style(strong)
-	}
-	if a.answer.Tied() {
-		ui.Text("Another spot fits nearly as well, shown hollow. With one straight flight, both sides of its path sound the same.").Style(body)
-	}
+	return names
 }
 
 func (a *app) plane(hex uint32) (plane, bool) {
@@ -342,30 +463,52 @@ func (a *app) drawSpectrogram(p *ui.Painter, r ui.Rect) {
 	dur := a.round.Clip.Duration()
 	x := func(t float64) float32 { return at.X + at.W*float32(t/dur) }
 	p.Clip(at, 0, func() {
-		if f, ok := a.fit(a.pin.Peek(), a.picked.Peek()); ok {
-			// Beside the line, not over it, so that both can be seen.
+		// Beside the lines, not over them, so that both can be seen.
+		curve := func(f fit, name string, col s.Color) {
 			most := 3.0
 			if f.tone {
 				most = 1
+			}
+			near, when := math.Inf(1), 0
+			for i, v := range f.heard {
+				if v.OK && v.Distance < near {
+					near, when = v.Distance, i
+				}
+			}
+			at := func(i int, k float64) (float32, float32) {
+				return x(a.hum.Start - a.round.Clip.Start + float64(i)*sound.FrameHop), y(f.pitch * f.heard[i].Shift * k)
 			}
 			for k := 1.0; k <= most; k++ {
 				var pts [][2]float32
 				flush := func() {
 					if len(pts) > 1 {
-						p.StrokePolyline(pts, 1.5, you)
+						p.StrokePolyline(pts, 1.5, col)
 					}
 					pts = nil
 				}
 				for i, v := range f.heard {
-					if !v.OK {
+					// Far off, there is nothing to hear.
+					if !v.OK || name != "" && v.Distance > max(3*near, 5000) {
 						flush()
 						continue
 					}
-					t := a.hum.Start - a.round.Clip.Start + float64(i)*sound.FrameHop
-					pts = append(pts, [2]float32{x(t), y(f.pitch * v.Shift * k)})
+					px, py := at(i, k)
+					pts = append(pts, [2]float32{px, py})
 				}
 				flush()
 			}
+			if name != "" {
+				px, py := at(when, most)
+				label(p, name, px+6, max(r.Y+2, py-20), col)
+			}
+		}
+		if a.phase.Peek() == revealed || !a.round.Known {
+			for _, h := range a.heard {
+				curve(h.fit, h.name, robot)
+			}
+		}
+		if f, ok := a.fit(a.pin.Peek(), a.picked.Peek()); ok {
+			curve(f, "", you)
 		}
 		c := x(a.cursor.Peek())
 		p.Line(c, at.Y, c, at.Y+at.H, 1, paper)
@@ -386,6 +529,18 @@ func frame(a, b geo.LatLon) camera {
 	return camera{geo.LatLon{Lat: (a.Lat + b.Lat) / 2, Lon: (a.Lon + b.Lon) / 2}, min(15, max(8, 23.4-math.Log2(d)))}
 }
 
+// frameAll shows all of the spots.
+func frameAll(spots []geo.LatLon) camera {
+	lo, hi := spots[0], spots[0]
+	for _, p := range spots {
+		lo = geo.LatLon{Lat: min(lo.Lat, p.Lat), Lon: min(lo.Lon, p.Lon)}
+		hi = geo.LatLon{Lat: max(hi.Lat, p.Lat), Lon: max(hi.Lon, p.Lon)}
+	}
+	c := frame(lo, hi)
+	c.zoom = min(12, max(3, 23.4-math.Log2(max(geo.Distance(lo, hi), 300))))
+	return c
+}
+
 func (c camera) scale() float64 { return 256 * math.Exp2(c.zoom) }
 
 func (c camera) toScreen(p geo.LatLon, r ui.Rect) (x, y float32) {
@@ -402,7 +557,7 @@ func (c camera) fromScreen(x, y float32, r ui.Rect) geo.LatLon {
 
 func (c camera) zoomed(by float64, x, y float32, r ui.Rect) camera {
 	under := c.fromScreen(x, y, r)
-	c.zoom = min(17, max(7, c.zoom+by))
+	c.zoom = min(17, max(3, c.zoom+by))
 	// Keep what is under the pointer there.
 	ux, uy := geo.Mercator(under)
 	c.at = geo.Unmercator(ux-float64(x-r.W/2)/c.scale(), uy-float64(y-r.H/2)/c.scale())
@@ -597,12 +752,15 @@ func (a *app) drawSpots(p *ui.Painter, r ui.Rect, c camera) {
 	open := a.phase.Peek() == revealed
 	if open || !a.round.Known {
 		if a.solving.Peek() == 1 && a.failure == nil {
-			if a.answer.Tied() {
-				mark(a.answer.Others[0].Spot, robot, "", false)
+			name := "Solver"
+			for i, g := range a.answer.Rivals() {
+				name = "Solver 1"
+				x, y := mark(g.Spot, robot, "", false)
+				label(p, fmt.Sprintf("Solver %d", i+2), x+13, y+9, robot)
 			}
 			// Often under the true spot, so its name goes below that one's.
 			x, y := mark(a.answer.Spot, robot, "", true)
-			label(p, "Solver", x+13, y+9, robot)
+			label(p, name, x+13, y+9, robot)
 		}
 	}
 	if open && a.round.Known {

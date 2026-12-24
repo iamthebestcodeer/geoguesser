@@ -24,6 +24,7 @@ const (
 // Terrain is ground elevation over the region.
 type Terrain struct {
 	tiles map[[2]int][]int16 // by south and west degree
+	world *world             // for the rest of the world; nil without
 }
 
 // FlatTerrain is sea level everywhere, for tests.
@@ -36,7 +37,7 @@ func LoadTerrain(ctx context.Context, dir string) (*Terrain, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	t := &Terrain{tiles: map[[2]int][]int16{}}
+	t := &Terrain{tiles: map[[2]int][]int16{}, world: newWorld(dir)}
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
@@ -117,13 +118,13 @@ func loadTile(ctx context.Context, dir string, lat, lon int) ([]int16, error) {
 	return out, os.Rename(tmp, path)
 }
 
-// Elevation is the ground's height above sea level in metres, 0 outside the
-// region.
+// Elevation is the ground's height above sea level in metres. Outside the region
+// it is only good where Load was called.
 func (t *Terrain) Elevation(p LatLon) float64 {
 	lat, lon := math.Floor(p.Lat), math.Floor(p.Lon)
 	d := t.tiles[[2]int{int(lat), int(lon)}]
 	if d == nil {
-		return 0
+		return t.world.elevation(p)
 	}
 	x := (p.Lon - lon) * (tileSide - 1)
 	y := (1 - (p.Lat - lat)) * (tileSide - 1) // rows run from north to south

@@ -32,18 +32,6 @@ var pressures = []int{1000, 975, 950, 925, 900, 850, 800, 700, 600, 500, 400}
 // Fetch gets the weather around the region from one day to another. Only the
 // region's own corners and middle are sent, never where anyone is.
 func Fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
-	// The first request for an old day can time out while the service loads it.
-	var w *Weather
-	var err error
-	for range 3 {
-		if w, err = fetch(ctx, from, to); err == nil || ctx.Err() != nil {
-			break
-		}
-	}
-	return w, err
-}
-
-func fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
 	var lats, lons []string
 	b := geo.Region
 	for i := range 3 {
@@ -52,6 +40,18 @@ func fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
 			lons = append(lons, fmt.Sprintf("%.2f", b.West+(b.East-b.West)*float64(j)/2))
 		}
 	}
+	// The first request for an old day can time out while the service loads it.
+	var w *Weather
+	var err error
+	for range 5 {
+		if w, err = fetch(ctx, lats, lons, from, to); err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	return w, err
+}
+
+func fetch(ctx context.Context, lats, lons []string, from, to time.Time) (*Weather, error) {
 	vars := []string{"temperature_2m", "wind_speed_10m", "wind_direction_10m", "relative_humidity_2m"}
 	for _, p := range pressures {
 		for _, v := range []string{"temperature", "wind_speed", "wind_direction", "geopotential_height", "relative_humidity"} {

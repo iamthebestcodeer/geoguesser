@@ -240,6 +240,14 @@ func (r *Ridges) Thin() *Ridges {
 	return out
 }
 
+// Slice is the frames from one up to another. They are shared.
+func (r *Ridges) Slice(from, to int) *Ridges {
+	out := *r
+	out.Start += float64(from) * r.Hop
+	out.Frames = r.Frames[from:to]
+	return &out
+}
+
 // center gives the noise a mean of zero and a deviation of one.
 func (r *Ridges) center() {
 	var n, sum, sq float64

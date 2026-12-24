@@ -32,6 +32,8 @@ func main() {
 		err = last(os.Args[2:])
 	case "real":
 		err = realBench(os.Args[2:])
+	case "phones":
+		err = phoneBench(os.Args[2:])
 	case "bench":
 		err = bench(os.Args[2:])
 	default:

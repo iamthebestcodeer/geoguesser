@@ -42,6 +42,9 @@ type Round struct {
 	Spot  geo.LatLon
 	Known bool
 	Level Level
+	// Slack is how many seconds the clip's start may be off.
+	Slack float64
+	World bool // Tracks are from everywhere
 }
 
 // Source is where flights come from.

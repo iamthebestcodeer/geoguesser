@@ -19,28 +19,28 @@ func (b Box) Contains(p LatLon) bool {
 	return p.Lat >= b.South && p.Lat <= b.North && p.Lon >= b.West && p.Lon <= b.East
 }
 
-const (
-	metresPerLat = 111045 // of WGS84, at 40.5 degrees north
-	metresPerLon = 111480 // likewise, before the cosine
-)
+// World is everywhere.
+var World = Box{South: -90, West: -180, North: 90, East: 180}
 
 // Frame is a flat east/north plane in metres around an origin. It is good to a
 // few metres over the tens of kilometres an aircraft can be heard across.
 type Frame struct {
-	Origin LatLon
-	cos    float64
+	Origin   LatLon
+	lat, lon float64 // metres to a degree of WGS84 there
 }
 
 func NewFrame(o LatLon) Frame {
-	return Frame{o, math.Cos(o.Lat * math.Pi / 180)}
+	r := o.Lat * math.Pi / 180
+	return Frame{o, 111132.95 - 559.82*math.Cos(2*r) + 1.17*math.Cos(4*r),
+		max(1, 111412.84*math.Cos(r)-93.5*math.Cos(3*r)+0.12*math.Cos(5*r))}
 }
 
 func (f Frame) XY(p LatLon) (x, y float64) {
-	return (p.Lon - f.Origin.Lon) * metresPerLon * f.cos, (p.Lat - f.Origin.Lat) * metresPerLat
+	return (p.Lon - f.Origin.Lon) * f.lon, (p.Lat - f.Origin.Lat) * f.lat
 }
 
 func (f Frame) LatLon(x, y float64) LatLon {
-	return LatLon{f.Origin.Lat + y/metresPerLat, f.Origin.Lon + x/(metresPerLon*f.cos)}
+	return LatLon{f.Origin.Lat + y/f.lat, f.Origin.Lon + x/f.lon}
 }
 
 // Distance is the great-circle distance in metres.

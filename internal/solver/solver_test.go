@@ -44,7 +44,7 @@ func heardAt(tracks []flights.Track, at geo.LatLon) sound.Clip {
 func TestSolve(t *testing.T) {
 	near := []flights.Track{leg(1, 1000, 0, 0, 55, 40), leg(2, 0, -1500, 70, 65, 85)}
 	decoys := []flights.Track{leg(3, 20000, 9000, 200, 60, 40), leg(4, -30000, 12000, 95, 50, 85)}
-	a, err := Solve(context.Background(), heardAt(near, center), append(decoys, near...), geo.FlatTerrain(), still, nil)
+	a, err := Solve(context.Background(), heardAt(near, center), 0, append(decoys, near...), geo.FlatTerrain(), still, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestSolve(t *testing.T) {
 // be the spot.
 func TestSolveMirrored(t *testing.T) {
 	one := []flights.Track{leg(1, 1200, 0, 0, 60, 60)}
-	a, err := Solve(context.Background(), heardAt(one, center), one, geo.FlatTerrain(), still, nil)
+	a, err := Solve(context.Background(), heardAt(one, center), 0, one, geo.FlatTerrain(), still, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestSolveMirrored(t *testing.T) {
 
 func TestSolveSilence(t *testing.T) {
 	quiet := heardAt(nil, center)
-	if a, err := Solve(context.Background(), quiet, []flights.Track{leg(1, 1000, 0, 0, 55, 40)}, geo.FlatTerrain(), still, nil); !errors.Is(err, ErrNothing) {
+	if a, err := Solve(context.Background(), quiet, 0, []flights.Track{leg(1, 1000, 0, 0, 55, 40)}, geo.FlatTerrain(), still, nil); !errors.Is(err, ErrNothing) {
 		t.Errorf("found %+v, %v in noise", a, err)
 	}
 }
@@ -99,7 +99,7 @@ func TestSolveTurningJet(t *testing.T) {
 			x, y := p.Frame.XY(center)
 			return sound.Vec{X: x, Y: y, Z: 1.5}
 		}, 1.7e9, 120, 3, 3)
-	a, err := Solve(context.Background(), clip, []flights.Track{jet, leg(2, 20000, 9000, 200, 60, 40)}, geo.FlatTerrain(), still, nil)
+	a, err := Solve(context.Background(), clip, 0, []flights.Track{jet, leg(2, 20000, 9000, 200, 60, 40)}, geo.FlatTerrain(), still, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestSolveIndoors(t *testing.T) {
 		x, y := p.Frame.XY(center)
 		return sound.Vec{X: x, Y: y, Z: 1.5}
 	}, 1.7e9, 120, 9, 3)
-	a, err := Solve(context.Background(), clip, append(near, leg(3, 20000, 9000, 200, 60, 40)), geo.FlatTerrain(), still, nil)
+	a, err := Solve(context.Background(), clip, 0, append(near, leg(3, 20000, 9000, 200, 60, 40)), geo.FlatTerrain(), still, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
