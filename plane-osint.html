@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operation BRRRR • Geoguesser</title>
+<style>
+:root{--ink:#eeffe9;--lime:#b4ff64;--orange:#ffac72;--dim:#afc2b9;--panel:#0b1b19;--line:#304740}
+*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif}main{max-width:800px;margin:auto}article{container-type:inline-size;background:var(--panel);color:var(--ink);padding:4%;position:relative;overflow:hidden}
+header,footer,.legend,.row{display:flex;align-items:center;justify-content:space-between}
+header,footer,.legend,.tag{font:700 clamp(10px,1.7cqw,14px)/1.4 ui-monospace,monospace;letter-spacing:.05em}
+header{color:var(--lime);border-bottom:1px solid var(--line);padding-bottom:2.5cqw}
+.tag{color:var(--orange);border:1px solid;padding:.2em .6em;transform:rotate(-3deg)}
+.hero{position:relative;padding:4cqw 0}
+h1{font-size:7.2cqw;line-height:.98;letter-spacing:-.055em;margin:0;position:relative}
+em{color:var(--lime);font-style:normal}
+svg{position:absolute;width:36%;right:-1%;top:1%;height:100%}
+p{margin:2cqw 0 0;font-size:2.45cqw;line-height:1.35;color:var(--dim)}
+.legend{justify-content:flex-start;gap:3cqw;padding:2cqw 0;border-block:1px solid var(--line);letter-spacing:0}
+.legend span:last-child{margin-left:auto;color:var(--dim)}
+.row{margin-top:1.35cqw;gap:2cqw;font-size:2.25cqw;font-weight:600}
+label{width:28%}.bar{flex:1;display:grid;gap:.5cqw}
+i{display:block;background:var(--lime);height:.95cqw;border-radius:2px}
+i+i{background:var(--orange)}
+strong{font:700 2.5cqw ui-monospace,monospace;color:var(--lime);width:12%;text-align:right}
+b{color:var(--orange)}
+aside{background:#19312a;padding:2cqw;margin-top:3cqw;font-size:2.25cqw;line-height:1.4}
+footer{margin-top:2.5cqw;color:var(--dim);font-size:1.75cqw;letter-spacing:0;display:block;font-weight:400}
+@media print{article{print-color-adjust:exact}}
+</style>
+<main><article>
+<header>✦ GEOGUESSER &nbsp; / &nbsp; OSINT FIELD NOTES <span class="tag">UNCLASSIFIED</span></header>
+<div class="hero">
+<svg viewBox="0 0 220 220" aria-label="Illustration of a plane crossing a radar screen">
+<defs><linearGradient id="fade"><stop stop-color="#b4ff64" stop-opacity="0"/><stop offset="1" stop-color="#b4ff64" stop-opacity=".29"/></linearGradient></defs>
+<g stroke="#426553" fill="none"><circle cx="110" cy="110" r="99"/><circle cx="110" cy="110" r="68"/><circle cx="110" cy="110" r="36"/><path d="M0 110h220M110 0v220M40 40l140 140M180 40L40 180" stroke-dasharray="3 5"/></g>
+<path d="M110 110L110 11A99 99 0 0 1 206 86Z" fill="url(#fade)"/><path d="M110 110L206 86" stroke="#b4ff64"/>
+<path d="M22 163Q100 178 157 70" fill="none" stroke="#ffac72" stroke-width="2" stroke-dasharray="5 5"/>
+<path transform="translate(157 70) rotate(26)" fill="#b4ff64" d="M0-32Q5-31 5-13L30 4V10L5 4 3 21 12 27V31L0 28-12 31V27L-3 21-5 4-30 10V4L-5-13Q-5-31 0-32"/>
+<circle cx="110" cy="110" r="5" fill="#ffac72"/><circle cx="110" cy="110" r="12" stroke="#ffac72" fill="none"/>
+</svg>
+<h1>EXIF stripped.<br>Plane went<br><em>BRRRRR.</em></h1>
+<p>Phone audio + time + archived flight tracks.<br>17/17 had a guess within 1 km. <em>15 on the first try.</em></p>
+</div>
+<div class="legend"><em>■ GEOGUESSER</em><b>■ DOPPLERGEIST</b><span>HITS / 17</span></div>
+<div id="chart"></div>
+<aside><em>6 of 7 categories won.</em> They still win at 100 m with alternatives.<br>Two of our first guesses missed by over 13 km. Please keep your day job.</aside>
+<footer>LIVERMORE, CA · 17 MAY 2026 · PUBLIC PHONE AUDIO · ±5 S · FULL ARCHIVE<br>Geoguesser 501bead · up to 5 guesses · DOPPLERGEIST e61260e sometimes lists more.<br>Source · Pathak, Zenodo 24075029 &amp; DOPPLERGEIST / benchmarks / LIVERMORE.md</footer>
+</article></main>
+<script>
+for(const [label,a,b] of [['Aircraft first',15,14],['First ≤ 100 m',8,3],['First ≤ 500 m',15,9],['First ≤ 1 km',15,12],['Any ≤ 100 m',9,14],['Any ≤ 500 m',16,15],['Any ≤ 1 km',17,16]]){
+document.getElementById('chart').insertAdjacentHTML('beforeend',`<div class="row"><label>${label}</label><div class="bar"><i style="width:${100*a/17}%"></i><i style="width:${100*b/17}%"></i></div><strong>${a} <b>${b}</b></strong></div>`)
+}
+</script></html>
