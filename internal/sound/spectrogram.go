@@ -240,6 +240,22 @@ func (b *Band) Hz(i int) float64 { return b.low * math.Exp(float64(i)*LogStep) }
 // Ridge converts the spectrogram. blur widens every line by that many steps
 // each way, to search with positions that are only roughly right.
 func (s *Spectrogram) Ridge(band *Band, blur int) *Ridges {
+	r := s.fold(band, blur, nil)
+	r.center()
+	return r
+}
+
+// RidgePair folds each frame once. Widen the raw lines before centering
+// either set so the scores are identical to two independent Ridge calls.
+func (s *Spectrogram) RidgePair(band *Band, blur int) (fine, coarse *Ridges) {
+	fine = &Ridges{Start: s.Start, Hop: FrameHop, Frames: make([][]float32, len(s.Frames)), every: 1, band: band}
+	wide := s.fold(band, blur, fine)
+	wide.center()
+	fine.center()
+	return fine, wide.Thin()
+}
+
+func (s *Spectrogram) fold(band *Band, blur int, fine *Ridges) *Ridges {
 	r := &Ridges{Start: s.Start, Hop: FrameHop, Frames: make([][]float32, len(s.Frames)), every: 1, band: band}
 	parallel(len(s.Frames), func(i int) {
 		in := s.Frames[i]
@@ -259,6 +275,12 @@ func (s *Spectrogram) Ridge(band *Band, blur int) *Ridges {
 			}
 			row[b] = sum
 		}
+		if fine != nil {
+			fine.Frames[i] = row
+			if blur <= 0 {
+				row = slices.Clone(row)
+			}
+		}
 		if blur > 0 {
 			wide := make([]float32, len(row))
 			for b := range wide {
@@ -268,7 +290,6 @@ func (s *Spectrogram) Ridge(band *Band, blur int) *Ridges {
 		}
 		r.Frames[i] = row
 	})
-	r.center()
 	return r
 }
 

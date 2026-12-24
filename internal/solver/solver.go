@@ -153,8 +153,8 @@ func (rec *Recording) Prepare() (*sound.Spectrogram, *sound.Ridges, *sound.Ridge
 	if rec.Clip.Duration() <= 2*passReach {
 		rec.spec = spec
 	}
-	rec.coarse = sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
-	rec.fine = sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	rec.fine.hum, rec.coarse.hum = spec.RidgePair(sound.Hum, 4)
+	rec.fine.tone, rec.coarse.tone = spec.RidgePair(sound.Tone, 4)
 	return spec, rec.fine.hum, rec.fine.tone
 }
 
