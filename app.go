@@ -289,8 +289,11 @@ func (a *app) newRound() {
 
 // open measures a round's recording and shows it. It runs off the UI thread.
 func (a *app) open(r game.Round) {
-	spec := sound.Analyze(r.Clip)
-	hum, tone, img := spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0), spectrogramImage(spec)
+	began := time.Now()
+	rec := &solver.Recording{Clip: r.Clip}
+	spec, hum, tone := rec.Prepare()
+	measured := time.Since(began)
+	img := spectrogramImage(spec)
 	planes := planesOf(r.Tracks)
 	a.post(func() {
 		a.round, a.planes, a.hum, a.tone, a.picture = &r, planes, hum, tone, ui.NewBitmap(img)
@@ -300,11 +303,11 @@ func (a *app) open(r game.Round) {
 			a.camera.Set(home)
 		}
 		a.changed()
-		a.solve(r)
+		a.solve(r, rec, measured)
 	})
 }
 
-func (a *app) solve(r game.Round) {
+func (a *app) solve(r game.Round, rec *solver.Recording, measured time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
 	terrain, air := a.terrain, a.roundWeather().Air
@@ -320,7 +323,8 @@ func (a *app) solve(r game.Round) {
 				}
 			})
 		}
-		ans, tracks, err := a.find(ctx, r, places{terrain, air}, progress)
+		ans, tracks, err := a.find(ctx, r, places{terrain, air, rec}, progress)
+		ans.Took += measured
 		if tracks != nil {
 			planes = planesOf(tracks)
 		}

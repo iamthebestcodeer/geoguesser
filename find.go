@@ -17,16 +17,20 @@ import (
 // round had, or none.
 type finder func(ctx context.Context, r game.Round, sky places, progress func(float64)) (solver.Answer, []flights.Track, error)
 
-// places is the ground and the air that a search needs.
+// places carries the ground, air and any measurements already made.
 type places struct {
-	terrain *geo.Terrain
-	air     solver.AirAt
+	terrain   *geo.Terrain
+	air       solver.AirAt
+	recording *solver.Recording
 }
 
 // find asks the solver, with the search that suits the round. With rough tracks it
 // finds out which aircraft it can have been, and gets the exact tracks of only those.
 func find(ctx context.Context, r game.Round, sky places, progress func(float64)) (a solver.Answer, better []flights.Track, err error) {
-	rec := solver.Recording{Clip: r.Clip}
+	rec := sky.recording
+	if rec == nil {
+		rec = &solver.Recording{Clip: r.Clip}
+	}
 	sharpen := func(a solver.Answer) (solver.Answer, error) {
 		if r.Exact == nil {
 			return a, nil

@@ -95,7 +95,7 @@ func realBench(args []string) error {
 				return err
 			}
 			fmt.Printf("%d aircraft, exact %v, after %s\n", len(tracks), exact == nil, time.Since(began).Round(time.Millisecond))
-			sky := places{terrain, wx.Air}
+			sky := places{terrain: terrain, air: wx.Air}
 			if *world {
 				sky.air = weather.NewWorld(ctx, at.Add(-time.Hour), at.Add(3*time.Hour)).Air
 			}

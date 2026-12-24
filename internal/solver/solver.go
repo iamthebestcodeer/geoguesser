@@ -138,12 +138,18 @@ type Recording struct {
 }
 
 func (rec *Recording) measure() {
-	if rec.fine.hum != nil {
-		return
+	if rec.fine.hum == nil {
+		rec.Prepare()
 	}
+}
+
+// Prepare measures the clip before solving so the desktop can also display
+// its spectrogram and fit curves. The returned measurements are read-only.
+func (rec *Recording) Prepare() (*sound.Spectrogram, *sound.Ridges, *sound.Ridges) {
 	spec := sound.Analyze(rec.Clip)
 	rec.coarse = sheets{spec.Ridge(sound.Hum, 4).Thin(), spec.Ridge(sound.Tone, 4).Thin()}
 	rec.fine = sheets{spec.Ridge(sound.Hum, 0), spec.Ridge(sound.Tone, 0)}
+	return spec, rec.fine.hum, rec.fine.tone
 }
 
 // sheets are the recording's ridges for each kind of sound.

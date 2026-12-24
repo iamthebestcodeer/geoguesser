@@ -93,7 +93,7 @@ func phoneBench(args []string) error {
 		if err != nil {
 			return err
 		}
-		a, _, err := find(ctx, round, places{terrain, wx.Air}, func(float64) {})
+		a, _, err := find(ctx, round, places{terrain: terrain, air: wx.Air}, func(float64) {})
 		if err != nil {
 			fmt.Printf("%-11s %v\n", name, err)
 			continue
