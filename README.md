@@ -202,7 +202,8 @@ normally starts with rough tracks unless it already has that day.
 
 | Historical weather, ±5 s | Right aircraft first | First ≤100 m | First ≤500 m | First ≤1 km | Any ≤100 m | Any ≤500 m | Any ≤1 km |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Geoguesser 32ccff4, full tracks | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
+| Geoguesser 0749a12, full tracks | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
+| Geoguesser 0749a12, rough tracks first | 15 | 8 | 15 | 15 | 15 | 16 | 17 |
 | Geoguesser 32ccff4, rough tracks first | 14 | 6 | 14 | 14 | 11 | 15 | 16 |
 | [Dopplergeist e61260e, published](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/LIVERMORE.md) | 14 | 3 | 9 | 12 | 14 | 15 | 16 |
 
@@ -211,7 +212,31 @@ The closest alternatives are correlated and the programs use different
 confidence rules. Since 68fc782 the refinement stays inside the requested
 ±5 seconds. Earlier versions could move up to two seconds farther.
 
-Compared with 501bead, the number of recordings with a listed place
+For regional clips up to five minutes long with at most ten seconds of
+clock uncertainty, rough-first now screens aircraft on a sparse grid
+before choosing locations. It requests detailed tracks for up to 30
+aircraft scoring at least half the best amplitude and meeting the
+detection threshold. The wide and fine searches use those reports
+alongside remaining rough tracks. This lets the search reconsider both
+sides of a flight. The old search could remain near a peak chosen from
+imprecise reports. Only confirmed reports can bracket an inferred pass.
+A weak flight can still miss the shortlist, and a failed lookup leaves
+rough positions in use.
+
+On the other five public days, rough-first improved from 4 to 6 first
+guesses within 100 m, 11 to 12 within 500 m and 13 to 14 within 1 km
+out of 22. Across the five guesses those counts went from 8 to 10,
+17 to 18 and 18 to 19. First aircraft held at 13 and the correct aircraft
+appeared somewhere in 18 lists, up from 17. These counts include lower
+confidence alternatives.
+
+Clock sensitivity remains a limitation. Moving the 17 timestamps three
+seconds early reduced first guesses within 1 km from 11 on the old
+rough-first solver to 9 on the new one. Both had 15 lists within 1 km.
+Three seconds late, both got 11 first and list coverage rose from 15 to
+16. With either shift the new solver had no first guesses within 100 m.
+
+At 32ccff4, compared with 501bead, the number of recordings with a listed place
 within 100 m rose from **9 to 15** on full tracks, **8 to 11** with rough
 tracks first, and **6 to 8** on 22 recordings from the other five days
 (rough first). First choices and the 500 m and 1 km hit counts held on
@@ -245,9 +270,7 @@ The first choice cannot change in this step.
   qualify. Inferred passes cannot win first place or take more than two
   alternative slots. A turn inside the gap could invalidate both places.
 
-The five other public days with rough tracks first kept 13/22 correct
-first aircraft, 13/22 first locations and 18/22 listed locations within
-1 km. The six simulated New York rounds described below kept 2/6 first
+At 32ccff4 the six simulated New York rounds described below kept 2/6 first
 within 1 km. With full tracks, shifting the May 17 times three seconds
 early or late gave 10 and 11 first places within 1 km and 15 and 16
 anywhere in the list. Seasonal air gave 11 first and 16 anywhere.
@@ -255,6 +278,12 @@ These small sets were used in development. None measures accuracy on
 unseen recordings.
 
 #### Desktop speed
+
+The 18-clip rough-first command took a median **9.53 s** at 0749a12,
+down from **13.22 s** at 32ccff4 (28% less elapsed time). Three alternating
+runs took 10.03, 9.53 and 9.43 s versus 13.36, 13.22 and 12.82 s. All
+three new runs returned identical guesses. These timings use cached
+public half-hour files and shortlisted tracks. Download times can vary.
 
 The 18-clip full-track command (including R60) took 30.21 s at
 4d636cd and a median **5.79 s** at 32ccff4, a **5.2×** speedup. The
@@ -271,7 +300,7 @@ These are elapsed CLI times on a Core Ultra 7 256V, Linux amd64, Go 1.27.5,
 with the same cached archive and replayed historical weather responses,
 excluding builds and downloads. There is no same-machine speed comparison
 with Dopplergeist. The staged search can overlook an isolated peak.
-With rough tracks or longer recordings, the solver keeps weak candidates
+With longer recordings or a deferred lookup, the solver keeps weak candidates
 for refinement because the initial score can be misleading.
 
 #### Alternative locations and aircraft identification
