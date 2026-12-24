@@ -206,28 +206,11 @@ time, the solver checks the middle against the audio and surrounding flights.
 It keeps at most five places as before. The app shows alternatives that score
 above 85% of the first place.
 
-These paired runs on the 17 May recordings used seasonal air
-(`phones -slack 5 -weather=false -all`) because the historical weather
-service was rate-limited. Aircraft identification uses the first match’s
+Aircraft identification uses the first match’s
 hexadecimal address against the [published addresses](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/livermore-aircraft.csv).
 The call sign alone can be misleading, as PXT795 is N795MM.
 
-| 17 cases with seasonal air | Right aircraft first | First within 1 km | Any within 100 m | Any within 500 m | Any within 1 km |
-|---|---|---|---|---|---|
-| Full tracks, d8ceb1c | 12 | 10 | 8 | 13 | 13 |
-| Full tracks, 651b25d | 13 | 11 | 8 | 15 | 15 |
-| Rough tracks first, d8ceb1c | 13 | 10 | 5 | 12 | 13 |
-| Rough tracks first, 651b25d | 14 | 11 | 6 | 14 | 15 |
-
-With full tracks, R38 moved from 6,649 m off to 165 m. R13 and R17 gained
-alternatives 480 m and 176 m away. With the stated time shifted three
-seconds either way, the number within 500 m anywhere in the list rose by
-one in each run. First-place counts at 1 km were unchanged in those runs.
-On the other 22 recordings with rough tracks first, both versions identified
-13 aircraft first and placed 14 first guesses and 18 top-five guesses within
-1 km. The sample is small and was used during development.
-
-#### Earlier comparison with historical weather
+#### Historical weather
 
 [Dopplergeist’s published benchmark](https://github.com/1337isnot1337/DOPPLERGEIST/blob/HEAD/benchmarks/LIVERMORE.md)
 uses 17 recordings from 17 May 2026. It leaves out N7PG_R60. Both searches get
@@ -241,11 +224,55 @@ An unanswered case counts as a miss.
 | Geoguesser bd74af1, full tracks | 6 | 11 | 11 | 17 |
 | Geoguesser 2a420f3, full tracks | 7 | 12 | 12 | 17 |
 | Geoguesser d8ceb1c, full tracks | 8 | 14 | 14 | 17 |
+| Geoguesser 651b25d, full tracks | 8 | 15 | 15 | 17 |
 | Dopplergeist e61260e, published | 3 | 9 | 12 | 17 |
 | Geoguesser 2a420f3, rough tracks first | 4 | 11 | 12 | 17 |
 | Geoguesser d8ceb1c, rough tracks first | 6 | 13 | 13 | 17 |
+| Geoguesser 651b25d, rough tracks first | 6 | 14 | 14 | 17 |
 | Five other days at 2a420f3, rough tracks first | 5 | 12 | 13 | 22 |
-| Five other days at d8ceb1c, rough tracks first | 4 | 11 | 13 | 22 |
+| Five other days at d8ceb1c and 651b25d, rough tracks first | 4 | 11 | 13 | 22 |
+
+With full tracks, the new check moved R38 from 6,644 m off to 168 m.
+It was already among the alternatives, so this improved the first place
+without changing how many recordings had a nearby place in the list.
+R36 still put the right aircraft outside the top five. For R57 the
+archive supplied only three points for the aircraft, all after the clip.
+
+| 17 cases | Right aircraft first | Any within 100 m | Any within 500 m | Any within 1 km |
+|---|---|---|---|---|
+| Full tracks, d8ceb1c | 14 | 8 | 15 | 15 |
+| Full tracks, 651b25d | 15 | 8 | 15 | 15 |
+| Rough tracks first, d8ceb1c | 13 | 7 | 15 | 15 |
+| Rough tracks first, 651b25d | 14 | 7 | 15 | 15 |
+| Dopplergeist e61260e, published | 14 | 14 | 15 | 16 |
+
+The phone command counts the best five places, including guesses. On
+the other 22 recordings with rough tracks first, both versions identified
+13 aircraft first and placed 18 of the 22 within 1 km in the top five.
+Dopplergeist lists more alternatives on some recordings and gave no
+place on one. The two programs use different rules for confidence.
+
+#### Seasonal air
+
+To check what happens when weather data is unavailable, we repeated the
+same comparison with `-weather=false`. Here the midpoint check recovered
+two places within 500 m. With full tracks, R13 went from 1,054 m to 480 m
+for the closest listed place and R17 from 1,305 m to 176 m.
+
+| 17 cases with seasonal air | Right aircraft first | First within 1 km | Any within 100 m | Any within 500 m | Any within 1 km |
+|---|---|---|---|---|---|
+| Full tracks, d8ceb1c | 12 | 10 | 8 | 13 | 13 |
+| Full tracks, 651b25d | 13 | 11 | 8 | 15 | 15 |
+| Rough tracks first, d8ceb1c | 13 | 10 | 5 | 12 | 13 |
+| Rough tracks first, 651b25d | 14 | 11 | 6 | 14 | 15 |
+
+With the stated time shifted three seconds either way, the number within
+500 m anywhere in the list rose by one in each full-track run. First-place
+counts at 1 km were unchanged in those runs. On the other 22 recordings
+with rough tracks first, both versions identified 13 aircraft first and
+placed 14 first guesses and 18 top-five guesses within 1 km.
+
+#### Earlier changes and limits
 
 The first change reduced the bonus for a second aircraft barely above the
 detection threshold. The next gave more weight to the sound near closest
@@ -254,15 +281,6 @@ locations down to the same 10 m step used for multiple aircraft. With full
 tracks, R18 went from 10,274 m off to 175 m and R35 from 8,722 m to 200 m.
 Both were close calls. With rough tracks first, R18 still went to the wrong
 aircraft, with a place 55 m away in third.
-
-**At d8ceb1c.** Both put the right aircraft first in
-14 of 17 with full tracks.
-Geoguesser listed a place for all 17 and Dopplergeist for 16. Counting **any**
-listed place within 100 m, 500 m and 1 km gives 8, 15 and 15 for Geoguesser
-and 14, 15 and 16 for Dopplergeist. The lists have different lengths.
-Geoguesser shows at most five places. R38 had one 168 m away, while R36
-and R57 had none within 1 km. A listed place can be a guess, and the two
-programs use different rules for confidence.
 
 **Checks beyond the comparison.** Across all 40 recordings with rough tracks
 first, the change from 2a420f3 gained one first place at each distance
