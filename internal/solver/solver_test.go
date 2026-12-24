@@ -331,3 +331,20 @@ func TestScanBetweenGridSamples(t *testing.T) {
 		t.Fatalf("tried %d of %d, leads %v", tried, all, leads)
 	}
 }
+
+// Refinement must respect the same interval as the initial search, even
+// when a better explanation would be just outside it.
+func TestClockLimit(t *testing.T) {
+	tracks := []flights.Track{leg(1, 1000, 0, 0, 55, 30), leg(2, 0, -1500, 70, 65, 60), leg(3, -1200, 500, 160, 48, 90)}
+	clip := heardAt(tracks, center)
+	clip.Start += 6
+	a, err := Solve(context.Background(), clip, 5, tracks, geo.FlatTerrain(), still, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range append([]Guess{a.Guess}, a.Others...) {
+		if math.Abs(g.Clock) > 5 {
+			t.Fatalf("clock outside requested interval: %v", g.Clock)
+		}
+	}
+}

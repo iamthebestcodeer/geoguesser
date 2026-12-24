@@ -653,7 +653,7 @@ func (s *search) settle(r sheets, p spot, slack float64, b *buffers) spot {
 				}
 			}
 			for _, dt := range []float64{-step / 200, step / 200} {
-				if math.Abs(p.clock+dt) > slack+spare {
+				if math.Abs(p.clock+dt) > slack {
 					continue
 				}
 				if v := total(p.at, p.clock+dt, p.by); v > p.score {

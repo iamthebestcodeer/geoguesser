@@ -54,7 +54,6 @@ func Clock(clip sound.Clip, tracks []flights.Track, at geo.LatLon, terrain *geo.
 
 const (
 	Sure   = 10.0   // seconds of slack that hardly matter to one flight
-	spare  = 2.0    // seconds beyond the slack that the clock may be moved for a better fit
 	stated = 1800.0 // seconds of slack with which the time stated still says something
 	short  = 600.0  // seconds of recording in which there may well be only one flight
 	unsure = 1.0    // seconds that any clock may be off
@@ -72,7 +71,7 @@ func (s *search) time(r sheets, g Guess, slack float64, b *buffers) Guess {
 		for range 5 {
 			moved := false
 			for _, by := range []float64{-step, step} {
-				if math.Abs(clock+by) > slack+spare {
+				if math.Abs(clock+by) > slack {
 					continue
 				}
 				c := s.at(clock + by)
