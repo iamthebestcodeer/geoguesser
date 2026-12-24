@@ -102,9 +102,25 @@ func decode(name string) (sound.Clip, error) {
 // there: 20240408_180900, 2026-12-23 14.05.33 and the like.
 var inName = regexp.MustCompile(`(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)[-_ T.]*(?:at )?([0-2]\d)[-_.:h]?([0-5]\d)[-_.:m]?([0-5]\d)`)
 
+// Prefer explicit offsets to the computer's local zone. Require a full
+// timestamp so a numeric file counter cannot turn into a time zone.
+var zonedName = regexp.MustCompile(`20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[.]\d{1,9})?(?:Z|[+-]\d{2}:\d{2})(?:$|[._ ])`)
+var pixelName = regexp.MustCompile(`^PXL_(\d{8}_\d{9})(?:$|[._ ])`)
+
 // madeAt guesses when a file's recording began, and says what from.
 func madeAt(name string, length time.Duration) (time.Time, string) {
 	base := filepath.Base(name)
+	if m := zonedName.FindString(base); m != "" {
+		if t, err := time.Parse(time.RFC3339Nano, strings.TrimRight(m, "._ ")); err == nil {
+			return t.Local(), "the file's name"
+		}
+	}
+	// Pixel appends three UTC milliseconds directly to the seconds.
+	if m := pixelName.FindStringSubmatch(base); m != nil {
+		if t, err := time.Parse("20060102_150405.000", m[1][:15]+"."+m[1][15:]); err == nil {
+			return t.Local(), "the file's name"
+		}
+	}
 	if m := inName.FindStringSubmatch(base); m != nil {
 		zone := time.Local
 		if strings.HasPrefix(base, "PXL_") { // Pixel phones name by universal time

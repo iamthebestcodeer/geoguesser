@@ -30,7 +30,10 @@ func TestMadeAt(t *testing.T) {
 	for name, want := range map[string]time.Time{
 		"20240408_180900.WAV":                       local("2024-04-08 18:09:00"),
 		"Recording 2026-12-23 at 14.05.33.m4a":      local("2026-12-23 14:05:33"),
-		"PXL_20261223_190533123.mp4":                time.Date(2026, 12, 23, 19, 5, 33, 0, time.UTC),
+		"PXL_20261223_190533123.mp4":                time.Date(2026, 12, 23, 19, 5, 33, 123000000, time.UTC),
+		"PXL_20261223_190533098.LS.mp4":             time.Date(2026, 12, 23, 19, 5, 33, 98000000, time.UTC),
+		"clip-2026-12-23T19:05:33.375Z.wav":         time.Date(2026, 12, 23, 19, 5, 33, 375000000, time.UTC),
+		"2026-12-23T19:05:33+02:30.wav":             time.Date(2026, 12, 23, 16, 35, 33, 0, time.UTC),
 		"signal-2026-12-23-14-05-33-123.aac":        local("2026-12-23 14:05:33"),
 		"AUD-20269999-WA0001 not a time 123456.ogg": {},
 	} {
