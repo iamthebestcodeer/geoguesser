@@ -27,6 +27,7 @@ const (
 	// Noise alone, tried at every pitch, scores 3 to 4. This is the least that
 	// counts as recognizing a flight; a clip full of other tones needs more.
 	leastDetect = 5.5
+	minClear    = 8.0
 	maxMatches  = 6 // flights recognized at one spot
 
 	perPath    = 12    // spots kept around each flight
@@ -93,7 +94,7 @@ type Answer struct {
 // to 16 with other spots close behind, before steady sounds were evened out, and
 // to nothing since. The faintest answers placed right come to 7 to 10. Score also
 // includes a bonus for detections and penalties for missing nearby flights.
-func (a Answer) Doubtful() bool { return a.Clear < 8 || a.Clear < Weak && a.Tied() }
+func (a Answer) Doubtful() bool { return a.Clear < minClear || a.Clear < Weak && a.Tied() }
 
 // ByStatedTime reports whether the spot holds only if the time stated does: one
 // flight does not tell where along its path the spot lies.
@@ -269,6 +270,8 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	a, err := rec.SolveWide(ctx, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
 	if err == nil && fetch != nil {
 		a, err = sharpen(a)
+	} else if errors.Is(err, ErrNothing) && slack > Sure && slack <= stated && clip.Duration() <= 2*passReach {
+		a, err = rec.turningJet(ctx, slack, tracks, fetch, terrain, air, a)
 	}
 	if err != nil && !errors.Is(err, ErrNothing) {
 		return a, err
