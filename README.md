@@ -39,13 +39,26 @@ its files. Flights, terrain and map tiles are kept in
   put the microphone by a window, keep the room quiet, and let it run. The
   computer is kept awake meanwhile, but closing the lid may end the recording.
 - **Open recording** takes a sound or video file and asks when you think it was made
-  and how sure you are: to 10 seconds, to half an hour, or only of the day. Of a
+  and how sure you are, from one second up to a whole day. Of a
   file longer than an hour, up to four, it listens for the hour with the clearest
   aircraft and searches that, or you choose one. The app then works out the exact time
   along with the place. Dropping a file on the window does the same. With `ffmpeg`
   installed it reads nearly any kind. Look around New York and New Jersey, or
   anywhere in the world, for which the time has to be known to half an hour. Only
   locate recordings you have the right to: it can place somebody by a video.
+
+**Settings** saves the default region, clock uncertainty, practice noise,
+map traffic, call signs, trails, pitch curves and CPU budget. CPU changes
+apply on the next launch and respect `GEOGUESSER_WORKERS`. The other settings
+apply when saved. **Fit map** brings the visible results and your pin back
+into view. During practice it keeps hidden answers private until the reveal.
+
+The recording dialog shows local time and its UTC equivalent. Check the
+time zone and start time before searching. Pixel UTC filenames and ISO
+dates with explicit offsets preserve milliseconds, including time fields
+with dashes in place of colons. A precise filename cannot establish whether
+the recorder's clock was correct. Only select ±1 or ±5 seconds when the
+true time is likely inside that window.
 
 Once you mark where it was, it lists what passed by and whether the recording
 picked it up. When several places fit about as well, all of them are shown, with
@@ -59,6 +72,11 @@ first where every aircraft was, every ten seconds, for the half hours in questio
 Those rule out all but some 30 aircraft, and only of these it gets the full tracks.
 If only the day is known, the positions alone are about 1 GB. What was downloaded
 is kept for the next search, up to some 2 GB.
+
+Regional desktop searches keep one public weather response of up to
+4 MiB in `regional-weather.cache` for up to seven days. Only requests
+ending at least a week ago qualify. The request and response checksum
+must match. Live and worldwide weather lookups bypass this cache.
 
 The latest recording is kept in `last-recording` in the data folder, on this
 computer only, until the next one replaces it. Where it was made is not kept.
@@ -253,8 +271,8 @@ First guesses within 1 km on the same 17 recordings, rough tracks first:
 | 4.5 s late | ±10 s | 9 | 10 |
 
 Within 100 m, first guesses went from zero to two at three seconds early
-and from zero to one at three seconds late. At ±10 s, the desktop's
-tightest setting, some individual misses grew. For example, one early
+and from zero to one at three seconds late. At ±10 s, the tightest setting
+in v0.1.1, some individual misses grew. For example, one early
 first guess moved from 414 to 914 m off. The other five public days
 retained their aggregate accuracy at their published timestamps.
 
@@ -303,12 +321,33 @@ unseen recordings.
 
 #### Desktop speed
 
+At b54d0c6, 18 nearly full-day searches took **22.53 s** in total, down
+from **56.32 s** at 047dcbd (2.50×). Median per-clip elapsed time went
+from 3.31 to 1.29 s. Median peak resident memory rose from 339 to 354 MiB.
+Wide searches index flights by time, skip passes too weak to vote and
+share each detailed flight path among nearby guesses.
+
+These were separate CLI launches in alternating order on the May 17
+clips, with cached regional full tracks, seasonal air and the stated
+time moved to noon UTC. Use `phones -weather=false -slack 43000 -all`
+with `-only` for each case and `-late` equal to noon minus the start in
+seconds. This keeps the traffic window within one archived day. Every
+printed guess matched after removing timings. A day-wide search can
+still be wrong by kilometres, especially for one aircraft. At ±5 s and
+±10 s the speed changes also preserved all printed guesses with replayed
+historical weather. These measurements exclude live service latency.
+
+The desktop filename parser matched all 40 public start timestamps
+exactly in the New York time zone, up from zero in v0.1.1. The CLI
+benchmark always uses the CSV time directly, so this improvement to
+file opening does not change its hit counts.
+
 For an individual recording, I ran each of the 18 May 17 clips separately
 through `phones -quick -slack 10 -all -only CASE`, alternating which
 version went first. Each invocation started a new process, decoded the
 audio and searched the cached public traffic. The weather responses
-were replayed, with external requests disabled. This uses the desktop's
-tightest time setting and includes process startup but excludes the GUI.
+were replayed, with external requests disabled. This uses the tightest time
+setting in v0.1.1 and includes process startup but excludes the GUI.
 
 | Rough-first, ±10 s | Total for 18 launches | Median per recording |
 |---|---:|---:|

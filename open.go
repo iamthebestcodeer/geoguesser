@@ -235,9 +235,14 @@ func (a *app) load(name string) {
 
 // stated is the time the player settled on.
 func (a *app) stated() time.Time {
-	t := a.when.Peek()
-	ms := int(math.Round(a.seconds.Peek() * 1000))
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), ms/1000, ms%1000*1e6, t.Location())
+	return withSeconds(a.when.Peek(), a.seconds.Peek())
+}
+
+// Keep the selected occurrence of a repeated local minute during a
+// daylight-saving transition. Rebuilding the wall time can shift it an hour.
+func withSeconds(t time.Time, seconds float64) time.Time {
+	offset := time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
+	return t.Add(time.Duration(math.Round(seconds*1000))*time.Millisecond - offset)
 }
 
 // excerpt is what is searched of a clip: from that many seconds into it, as far as

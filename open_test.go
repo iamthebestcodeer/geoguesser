@@ -101,7 +101,7 @@ func TestOpenRecording(t *testing.T) {
 	if asked.Clip.Start != at+80.375 || asked.Slack != 120 || asked.World || len(asked.Tracks) == 0 {
 		t.Errorf("asked about %f give or take %.0f s, want %f and 120; %d tracks", asked.Clip.Start, asked.Slack, at+80.375, len(asked.Tracks))
 	}
-	if off := a.round.Clip.Start - at; math.Abs(off) > 0.01 || !tt.HasText("1:20 earlier than you gave") {
+	if off := a.round.Clip.Start - at; math.Abs(off) > 0.01 || !tt.HasText("1:20.375 earlier than you gave") {
 		t.Errorf("shown %.1f s off, texts %q", off, tt.Texts())
 	}
 	shoot(t, tt, "opened")
@@ -211,4 +211,20 @@ func TestLongFileAsks(t *testing.T) {
 		t.Errorf("not asked for the hour: %q", tt.Texts())
 	}
 	shoot(t, tt, "long")
+}
+
+func TestRepeatedMinute(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, hour := range []int{5, 6} {
+		at := time.Date(2026, 11, 1, hour, 30, 42, 123000000, time.UTC).In(zone)
+		if got := withSeconds(at, 42.123); !got.Equal(at) {
+			t.Fatalf("changed %v to %v", at, got)
+		}
+		if got := withSeconds(at, 43.123); !got.Equal(at.Add(time.Second)) {
+			t.Fatalf("wrong second: %v", got)
+		}
+	}
 }

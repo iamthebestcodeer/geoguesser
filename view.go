@@ -171,7 +171,14 @@ func (a *app) askWhen() {
 		ui.Text("Search").Style(strong)
 		ui.Select(a.where, []string{nearHere, anywhere}).Label("Where to look").Style(s.Width(280))
 	})
-	ui.Text("When it began, in this computer's time zone. The app works out the exact time from the aircraft. The less sure you are, the longer it takes, and the more aircraft it needs to hear.").Style(body)
+	ui.Text(func() string {
+		at := withSeconds(a.when.Get(), a.seconds.Get())
+		if a.how.Get() == toTheDay {
+			return "Search 12 hours either side of local noon."
+		}
+		return at.Format("MST (UTC-07:00)") + "   /   " + at.UTC().Format("02 Jan 2006 · 15:04:05.000 UTC")
+	}).Label("Time zone").Style(strong, s.TextColor(robot))
+	ui.Text("A wider time range takes longer to search. With one flight, a clock error can move the result along the flight path.").Style(body)
 	tooWide := func() bool { return a.where.Get() == anywhere && a.how.Get() == toTheDay }
 	ui.Text(func() string {
 		if tooWide() {
@@ -238,8 +245,8 @@ func (a *app) sidebar() {
 }
 
 func (a *app) guessPanel() {
-	at := time.Unix(int64(math.Round(a.round.Clip.Start)), 0)
-	ui.Text("Recorded at " + at.Format("15:04:05")).Style(heading)
+	at := time.UnixMilli(int64(math.Round(a.round.Clip.Start * 1000)))
+	ui.Text("Recorded at " + at.Format("15:04:05.999 MST")).Style(heading)
 	if a.file != "" {
 		ui.Text(a.file + ", " + at.Format("Monday 2 January 2006")).Style(strong)
 		ui.Text(func() string {
@@ -391,10 +398,14 @@ func (a *app) solverResult(known bool) {
 	ui.Text("It recognized " + strings.Join(aircraft(a.answer.Guess), ", ") + ". Their curves are drawn in blue over the recording.").Style(body)
 	if a.round.Slack > 0 {
 		off := "at the time you gave"
-		if c := int(math.Round(math.Abs(a.answer.Clock))); c > 0 {
-			off = clock(float64(c)) + map[bool]string{true: " later", false: " earlier"}[a.answer.Clock > 0] + " than you gave"
+		if ms := int(math.Round(math.Abs(a.answer.Clock) * 1000)); ms > 0 {
+			offset := clock(float64(ms / 1000))
+			if ms%1000 != 0 {
+				offset += strings.TrimRight(fmt.Sprintf(".%03d", ms%1000), "0")
+			}
+			off = offset + map[bool]string{true: " later", false: " earlier"}[a.answer.Clock > 0] + " than you gave"
 		}
-		ui.Text("It began at " + time.Unix(int64(math.Round(a.round.Clip.Start)), 0).Format("15:04:05") + ", " + off + ".").Label("Clock").Style(strong)
+		ui.Text("It began at " + time.UnixMilli(int64(math.Round(a.round.Clip.Start*1000))).Format("15:04:05.999 MST") + ", " + off + ".").Label("Clock").Style(strong)
 	}
 	switch {
 	case a.answer.Doubtful():
@@ -541,6 +552,18 @@ func (a *app) spectrogramView() {
 				}
 				return clock(a.cursor.Get()) + " of " + clock(a.round.Clip.Duration())
 			}).Style(strong)
+			ui.Text("Drag across the spectrum to seek").Style(body, s.Grow(1))
+			ui.Button("Fit map").OnClick(a.fitMap)
+			for _, z := range []struct {
+				name string
+				step float64
+			}{{"Zoom out", -1}, {"Zoom in", 1}} {
+				ui.Button(z.name).OnClick(func() {
+					c := a.camera.Peek()
+					c.zoom = min(17, max(3, c.zoom+z.step))
+					a.camera.Set(c)
+				})
+			}
 		})
 		ui.Box().Ref(&box).Label("Recording").Style(s.Width(s.Fill), s.Height(210), s.Cursor(s.CursorPointer)).
 			OnPointer(func(ev ui.PointerEvent) {
@@ -668,6 +691,30 @@ func (c camera) zoomed(by float64, x, y float32, r ui.Rect) camera {
 	ux, uy := geo.Mercator(under)
 	c.at = geo.Unmercator(ux-float64(x-r.W/2)/c.scale(), uy-float64(y-r.H/2)/c.scale())
 	return c
+}
+
+// Never expose the hidden spot or solver guesses during a practice round.
+func (a *app) fitMap() {
+	var spots []geo.LatLon
+	if pin := a.pin.Peek(); pin != (geo.LatLon{}) {
+		spots = append(spots, pin)
+	}
+	if a.round != nil && (a.phase.Peek() == revealed || !a.round.Known) {
+		if a.round.Known {
+			spots = append(spots, a.round.Spot)
+		}
+		if a.solving.Peek() == 1 && a.failure == nil && len(a.answer.Matches) > 0 {
+			spots = append(spots, a.answer.Spot)
+			for _, g := range a.answer.Rivals() {
+				spots = append(spots, g.Spot)
+			}
+		}
+	}
+	if len(spots) == 0 {
+		a.camera.Set(home)
+		return
+	}
+	a.camera.Set(frameAll(spots))
 }
 
 func (a *app) mapView() {

@@ -441,3 +441,21 @@ func BenchmarkPinOverlay(b *testing.B) {
 		})
 	}
 }
+
+func TestFitMapHidesPracticeAnswer(t *testing.T) {
+	a := newApp(nil)
+	a.round = &game.Round{Known: true, Spot: geo.LatLon{Lat: 40.6, Lon: -74.2}}
+	a.phase.Set(guessing)
+	a.solving.Set(1)
+	a.answer.Guess = solver.Guess{Spot: a.round.Spot, Matches: []solver.Match{{Hex: 123}}}
+	a.camera.Set(camera{})
+	a.fitMap()
+	if a.camera.Peek() != home {
+		t.Fatal("revealed a hidden spot")
+	}
+	a.phase.Set(revealed)
+	a.fitMap()
+	if a.camera.Peek().at != a.round.Spot {
+		t.Fatal("missed revealed spot")
+	}
+}
