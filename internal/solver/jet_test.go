@@ -54,10 +54,10 @@ func TestJetWithUncertainClock(t *testing.T) {
 		rec.measure()
 		// A straight track alone cannot resolve an unknown time even
 		// when the recording has a clear whine.
-		if _, err := rec.turningJet(t.Context(), 1800, []flights.Track{decoy}, nil, geo.FlatTerrain(), still, Answer{}); err != ErrNothing {
+		if _, _, err := rec.turningJet(t.Context(), 1800, []flights.Track{decoy}, nil, geo.FlatTerrain(), still, Answer{}); err != ErrNothing {
 			t.Fatalf("straight decoy: %v", err)
 		}
-		if _, err := rec.turningJet(t.Context(), 1800, []flights.Track{rough}, func([]uint32) ([]flights.Track, []flights.Track, error) { return nil, nil, nil }, geo.FlatTerrain(), still, Answer{}); err != ErrNothing {
+		if _, _, err := rec.turningJet(t.Context(), 1800, []flights.Track{rough}, func([]uint32) ([]flights.Track, []flights.Track, error) { return nil, nil, nil }, geo.FlatTerrain(), still, Answer{}); err != ErrNothing {
 			t.Fatalf("missing confirmation: %v", err)
 		}
 		a, err := rec.SolveRough(t.Context(), 1800, []flights.Track{rough, decoy}, fetch, geo.FlatTerrain(), still, nil)
@@ -65,8 +65,25 @@ func TestJetWithUncertainClock(t *testing.T) {
 			t.Errorf("side %g: %v", side, err)
 			continue
 		}
-		if d := geo.Distance(a.Spot, center); d > 500 || math.Abs(a.Clock+side*795) > 2 || a.Matches[0].Hex != jet.Hex {
+		if d := geo.Distance(a.Spot, center); d > 150 || math.Abs(a.Clock+side*795) > 2 || a.Matches[0].Hex != jet.Hex {
 			t.Errorf("side %g: %.0fm off, clock %.2f, matches %v", side, d, a.Clock, a.Matches)
 		}
+	}
+}
+
+func TestTurnCoursePreservesSpeedAndOriginalTrack(t *testing.T) {
+	jet := leg(10, 0, 0, 0, 100, 50)
+	i := len(jet.Points) / 2
+	p := &jet.Points[i]
+	// The velocity report points away from both neighbouring positions.
+	p.VE, p.VN = 28, 96
+	f := flight{track: jet, path: sound.Paths(jet.Points)[0]}
+	course := turnCourse(&f, p.T-30, 60)
+	_, v := course.At(p.T)
+	if math.Abs(v.X) > .01 || math.Abs(v.Y-100) > .01 {
+		t.Fatalf("corrected velocity %+v", v)
+	}
+	if p.VE != 28 || p.VN != 96 {
+		t.Fatal("modified shared traffic")
 	}
 }

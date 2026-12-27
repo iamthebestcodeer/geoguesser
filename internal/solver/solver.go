@@ -267,11 +267,12 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	if slack > Sure {
 		share = 0.6
 	}
+	var turn *flight
 	a, err := rec.SolveWide(ctx, slack, tracks, geo.Region, terrain, air, air, func(f float64) { progress(share * f) })
 	if err == nil && fetch != nil {
 		a, err = sharpen(a)
 	} else if errors.Is(err, ErrNothing) && slack > Sure && slack <= stated && clip.Duration() <= 2*passReach {
-		a, err = rec.turningJet(ctx, slack, tracks, fetch, terrain, air, a)
+		a, turn, err = rec.turningJet(ctx, slack, tracks, fetch, terrain, air, a)
 	}
 	if err != nil && !errors.Is(err, ErrNothing) {
 		return a, err
@@ -300,6 +301,12 @@ func (rec *Recording) SolveRough(ctx context.Context, slack float64, tracks []fl
 	out, err := conclude(all, Answer{Took: time.Since(began), Tried: screened + a.Tried + b.Tried, Slack: slack})
 	if err != nil {
 		return out, err
+	}
+	if turn != nil && math.Abs(out.Clock-a.Clock) <= 2 && geo.Distance(a.Spot, out.Spot) < apart {
+		out, err = rec.refineTurn(ctx, out, *turn, terrain, air)
+		if err != nil {
+			return out, err
+		}
 	}
 	out, err = out.comparePasses()
 	if err == nil {

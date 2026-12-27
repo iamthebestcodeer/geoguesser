@@ -13,7 +13,7 @@ import (
 // A straight pass trades a change of clock for displacement along the
 // course. When no two flights agree, try the strongest isolated whine
 // against bends where the turn itself dominates the Doppler sweep.
-func (rec *Recording) turningJet(ctx context.Context, slack float64, tracks []flights.Track, fetch TrackLookup, terrain *geo.Terrain, air AirAt, a Answer) (Answer, error) {
+func (rec *Recording) turningJet(ctx context.Context, slack float64, tracks []flights.Track, fetch TrackLookup, terrain *geo.Terrain, air AirAt, a Answer) (Answer, *flight, error) {
 	rows, usual := passes(ctx, rec.coarse.tone, toneSpeeds, toneDists, perTone, func(float64) {})
 	var peak pass
 	var speed float64
@@ -25,10 +25,10 @@ func (rec *Recording) turningJet(ctx context.Context, slack float64, tracks []fl
 		}
 	}
 	if ctx.Err() != nil {
-		return a, ctx.Err()
+		return a, nil, ctx.Err()
 	}
 	if peak.score < usual+leastVote {
-		return a, ErrNothing
+		return a, nil, ErrNothing
 	}
 	s := search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain, detectTone: usual, detectHum: leastDetect}
 	bufs := make([]buffers, sound.Workers())
@@ -62,7 +62,7 @@ func (rec *Recording) turningJet(ctx context.Context, slack float64, tracks []fl
 	}
 	leads := scan(tracks, fetch != nil)
 	if ctx.Err() != nil {
-		return a, ctx.Err()
+		return a, nil, ctx.Err()
 	}
 	if fetch != nil && len(leads) > 0 {
 		var ids []uint32
@@ -76,7 +76,7 @@ func (rec *Recording) turningJet(ctx context.Context, slack float64, tracks []fl
 		}
 		_, exact, err := fetch(ids)
 		if err != nil {
-			return a, err
+			return a, nil, err
 		}
 		// A corrected heading can move the best fit to another part of the
 		// turn. Repeat the geometry on confirmed tracks before ranking.
@@ -112,14 +112,58 @@ func (rec *Recording) turningJet(ctx context.Context, slack float64, tracks []fl
 		guesses[i] = c.time(rec.fine, g, slack, &bufs[w])
 	})
 	if ctx.Err() != nil {
-		return a, ctx.Err()
+		return a, nil, ctx.Err()
 	}
 	// Searching many clocks gives chance alignments more opportunities.
 	// Require the same minimum clearance as a credible single match.
 	if !slices.ContainsFunc(guesses, func(g Guess) bool { return g.Clear >= minClear }) {
-		return a, ErrNothing
+		return a, nil, ErrNothing
 	}
-	return conclude(guesses, a)
+	// Remember the exact stretch used by the winning hypothesis.
+	winner := slices.MaxFunc(order, func(i, j int) int { return cmp(guesses[i].Score, guesses[j].Score) })
+	ans, err := conclude(guesses, a)
+	return ans, leads[winner].f, err
+}
+
+// Refine only the winning pass after comparison with the stated-time
+// grid. Never promote another aircraft by weakening the leading fit.
+func (rec *Recording) refineTurn(ctx context.Context, a Answer, f flight, terrain *geo.Terrain, air AirAt) (Answer, error) {
+	if len(a.Matches) != 1 || a.Matches[0].Hex != f.track.Hex || rec.spec == nil {
+		return a, nil
+	}
+	start := rec.fine.hum.Start + a.Clock
+	if start < f.path.Start || start > f.path.End() {
+		return a, nil
+	}
+	f.air = air(a.Spot, start)
+	f.path = turnCourse(&f, start, rec.Clip.Duration())
+	s := search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain, detectTone: a.usual[1], detectHum: a.usual[0], flights: []flight{f}}
+	bufs := make([]buffers, sound.Workers())
+	for i := range bufs {
+		bufs[i] = buffers{make([]sound.Heard, s.frames), make([]float32, s.frames), make([]float32, sound.Pitches)}
+	}
+	n := rec.polishJet(ctx, &s, a.Guess, a.Slack, bufs)
+	if ctx.Err() != nil {
+		return a, ctx.Err()
+	}
+	if len(a.all) > 1 && n.Score <= a.all[1].Score {
+		// If the smooth fit would lose to another aircraft, check the
+		// narrow peak at the same clock before falling back.
+		c, b := s.at(n.Clock), &bufs[0]
+		q, _ := climb(n.Spot, []float64{10, 5}, func(q geo.LatLon) float32 {
+			v, _, _ := c.match(rec.fine, &c.flights[0], q, b)
+			return v
+		})
+		total, all := c.judge(rec.fine, q, b)
+		if total <= a.all[1].Score || geo.Distance(a.Spot, q) >= apart {
+			return a, nil
+		}
+		clock := n.Clock
+		n = c.guess(rec.fine, q, total, all, b)
+		n.Clock = clock
+	}
+	a.all[0] = n
+	return conclude(a.all, a)
 }
 
 func (s *search) turnLeads(ctx context.Context, r sheets, f *flight, p pass, speedHint, slack float64, buf *buffers, out []lead, tried int) ([]lead, int) {
@@ -222,4 +266,91 @@ func chordMidpoints(ps []flights.Point) []flights.Point {
 		})
 	}
 	return out
+}
+
+// During a bank the reported velocity and the sequence of positions
+// can disagree by several degrees. A centred chord estimates course
+// independently. Keep the reported speed, since small timestamp errors
+// would otherwise create large spurious changes in pitch.
+func turnCourse(f *flight, start, duration float64) *sound.Path {
+	// Keep the projection local even when the requested archive spans an hour.
+	var points []flights.Point
+	for _, p := range f.track.Points {
+		if p.T >= max(f.path.Start, start-Before-flights.ReportGap) && p.T <= min(f.path.End()+.5, start+duration+flights.ReportGap) {
+			points = append(points, p)
+		}
+	}
+	for i := 1; i+1 < len(points); i++ {
+		a, p, b := points[i-1], &points[i], points[i+1]
+		if p.T-a.T < 1 || b.T-p.T < 1 || b.T-a.T > 10 {
+			continue
+		}
+		fr := geo.NewFrame(geo.LatLon{Lat: a.Lat, Lon: a.Lon})
+		x, y := fr.XY(geo.LatLon{Lat: b.Lat, Lon: b.Lon})
+		speed := math.Hypot(float64(p.VE), float64(p.VN))
+		d := math.Hypot(x, y)
+		if d < 1 || math.Abs(d/(b.T-a.T)-speed) > .15*speed {
+			continue
+		}
+		p.VE, p.VN = float32(x*speed/d), float32(y*speed/d)
+	}
+	for _, path := range sound.Paths(points) {
+		if path.Start <= start && path.End() >= start {
+			return path
+		}
+	}
+	return f.path
+}
+
+// Fit position separately for clocks within two seconds. Even a
+// fraction of a second can change the inferred range during a bank.
+func (rec *Recording) polishJet(ctx context.Context, s *search, g Guess, slack float64, bufs []buffers) Guess {
+	var fits [17]spot
+	sound.Parallel(len(fits), func(w, i int) {
+		clock := g.Clock + float64(i-8)*.25
+		if math.Abs(clock) > slack || ctx.Err() != nil {
+			return
+		}
+		c, b := s.at(clock), &bufs[w]
+		q, v := climb(g.Spot, []float64{100, 50, 25, 10}, func(q geo.LatLon) float32 {
+			if _, ok := c.hear(rec.fine, &c.flights[0], q, b); !ok {
+				return 0
+			}
+			return rec.spec.Whine(b.heard, b.weight, g.Matches[0].Pitch)
+		})
+		fits[i] = spot{at: q, clock: clock, score: v}
+	})
+	// Resolve the top of the smooth peak to a fraction of a clock
+	// step. Interpolate only inside a single, well sampled maximum.
+	k := 0
+	for i := range fits {
+		if fits[i].score > fits[k].score {
+			k = i
+		}
+	}
+	peak := fits[k]
+	if peak.score <= 0 || geo.Distance(g.Spot, peak.at) >= apart {
+		return g
+	}
+	if k > 0 && k+1 < len(fits) {
+		l, r := fits[k-1], fits[k+1]
+		curvature := 2*peak.score - l.score - r.score
+		if curvature > 0 && l.score > 0 && r.score > 0 && geo.Distance(l.at, r.at) < apart {
+			fraction := float64(r.score-l.score) / (2 * float64(curvature))
+			peak.clock += .25 * fraction
+			frame := geo.NewFrame(peak.at)
+			x0, y0 := frame.XY(l.at)
+			x1, y1 := frame.XY(r.at)
+			peak.at = frame.LatLon((x1-x0)*fraction/2, (y1-y0)*fraction/2)
+		}
+	}
+	c := s.at(peak.clock)
+	b := &bufs[0]
+	total, all := c.judge(rec.fine, peak.at, b)
+	out := c.guess(rec.fine, peak.at, total, all, b)
+	out.Clock = peak.clock
+	if out.Score >= rivalFraction*g.Score && out.Clear >= minClear && geo.Distance(g.Spot, peak.at) < apart {
+		return out
+	}
+	return g
 }
