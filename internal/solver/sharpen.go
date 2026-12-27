@@ -50,7 +50,9 @@ func (rec *Recording) Sharpen(ctx context.Context, a Answer, tracks []flights.Tr
 	if s.frames == 0 {
 		return a, errors.New("the recording is too short")
 	}
-	s.addCoarse(tracks, clip, air)
+	// Refinement supplies local weather below. Asking at each track
+	// midpoint would request weather worldwide before selecting a place.
+	s.addCoarse(tracks, clip, nil)
 	fine := rec.fine
 	bufs := make([]buffers, sound.Workers())
 	for i := range bufs {

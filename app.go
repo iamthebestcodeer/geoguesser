@@ -108,7 +108,7 @@ type heard struct {
 type plane struct {
 	track flights.Track
 	kind  flights.Kind
-	paths []*sound.Path
+	paths []sound.MapPath
 }
 
 func newApp(store *flights.Store) *app {
@@ -697,7 +697,8 @@ func fitPlane(p plane, at geo.LatLon, terrain *geo.Terrain, air *sound.Air, hum,
 	n := len(ridges.Frames)
 	weight, acc := make([]float32, n), make([]float32, sound.Pitches)
 	var best fit
-	for _, path := range p.paths {
+	for _, route := range p.paths {
+		path := route.Detailed()
 		x, y := path.Frame.XY(at)
 		h := make([]sound.Heard, n)
 		path.Hear(sound.Vec{X: x, Y: y, Z: terrain.Elevation(at) + 1.5}, ridges.Start, sound.FrameHop, air, h)

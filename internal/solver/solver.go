@@ -606,6 +606,9 @@ func twins(a, b *flight) bool {
 }
 
 func newFlight(t flights.Track, p *sound.Path, clip sound.Clip, air AirAt) flight {
+	if air == nil {
+		return flight{track: t, path: p, tone: !t.Meta.Kind().Tonal()}
+	}
 	mid := min(max(clip.Start+clip.Duration()/2, p.Start), p.End())
 	pos, _ := p.At(mid)
 	return flight{track: t, path: p, air: air(p.Frame.LatLon(pos.X, pos.Y), mid), tone: !t.Meta.Kind().Tonal()}

@@ -116,6 +116,18 @@ func spaced(in []flights.Point) []flights.Point {
 	return out
 }
 
+func point(frame geo.Frame, q flights.Point) (Vec, Vec) {
+	x, y := frame.XY(geo.LatLon{Lat: q.Lat, Lon: q.Lon})
+	return Vec{x, y, float64(q.Alt)}, Vec{float64(q.VE), float64(q.VN), float64(q.VU)}
+}
+
+func interpolate(a, va, b, vb Vec, h, f float64) (Vec, Vec) {
+	f2, f3 := f*f, f*f*f
+	h00, h10, h01, h11 := 2*f3-3*f2+1, f3-2*f2+f, 3*f2-2*f3, f3-f2
+	cub := func(a, va, b, vb float64) float64 { return h00*a + h10*h*va + h01*b + h11*h*vb }
+	return Vec{cub(a.X, va.X, b.X, vb.X), cub(a.Y, va.Y, b.Y, vb.Y), lerp(a.Z, b.Z, f)}, mix(va, vb, f)
+}
+
 func newPath(pts []flights.Point, step float64) *Path {
 	mid := pts[len(pts)/2]
 	p := &Path{Frame: geo.NewFrame(geo.LatLon{Lat: mid.Lat, Lon: mid.Lon}), Start: pts[0].T, step: step}
@@ -124,26 +136,20 @@ func newPath(pts []flights.Point, step float64) *Path {
 	if n := int((pts[len(pts)-1].T-p.Start)/step) + 1; n > 0 && n <= 1<<20 {
 		p.pos, p.vel = make([]Vec, 0, n), make([]Vec, 0, n)
 	}
-	at := func(q flights.Point) (Vec, Vec) {
-		x, y := p.Frame.XY(geo.LatLon{Lat: q.Lat, Lon: q.Lon})
-		return Vec{x, y, float64(q.Alt)}, Vec{float64(q.VE), float64(q.VN), float64(q.VU)}
-	}
 	k := 0
-	a, va := at(pts[0])
-	b, vb := at(pts[1])
+	a, va := point(p.Frame, pts[0])
+	b, vb := point(p.Frame, pts[1])
 	for t := p.Start; t <= pts[len(pts)-1].T; t += step {
 		for k < len(pts)-2 && t > pts[k+1].T {
 			k++
 			a, va = b, vb
-			b, vb = at(pts[k+1])
+			b, vb = point(p.Frame, pts[k+1])
 		}
 		h := pts[k+1].T - pts[k].T
 		f := (t - pts[k].T) / h
-		f2, f3 := f*f, f*f*f
-		h00, h10, h01, h11 := 2*f3-3*f2+1, f3-2*f2+f, 3*f2-2*f3, f3-f2
-		cub := func(a, va, b, vb float64) float64 { return h00*a + h10*h*va + h01*b + h11*h*vb }
-		p.pos = append(p.pos, Vec{cub(a.X, va.X, b.X, vb.X), cub(a.Y, va.Y, b.Y, vb.Y), lerp(a.Z, b.Z, f)})
-		p.vel = append(p.vel, mix(va, vb, f))
+		pos, vel := interpolate(a, va, b, vb, h, f)
+		p.pos = append(p.pos, pos)
+		p.vel = append(p.vel, vel)
 	}
 	p.lo, p.hi = p.pos[0], p.pos[0]
 	for _, q := range p.pos {

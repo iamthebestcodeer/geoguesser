@@ -291,3 +291,30 @@ func TestSearchPaths(t *testing.T) {
 		t.Fatalf("found %d stretches", n)
 	}
 }
+
+func TestMapPathMatchesDetailed(t *testing.T) {
+	var pts []flights.Point
+	for _, base := range []float64{1.7e9 + 0.272, 1.7e9 + 90.213} {
+		for i, d := range []float64{0, .17, 5.7, 13.4, 21.321} {
+			pts = append(pts, flights.Point{T: base + d, Lat: 40 + d/10000, Lon: -73 + float64(i)/2000, VE: 120, VN: float32(90 - 40*i), Alt: float32(900 - 10*i)})
+		}
+	}
+	detailed := Paths(pts)
+	compact := MapPaths(pts)
+	if len(compact) != 2 {
+		t.Fatal("gap lost")
+	}
+	for i, p := range compact {
+		q := detailed[i]
+		if p.Start != q.Start || p.End() != q.End() {
+			t.Fatal("changed interval")
+		}
+		for at := p.Start - 1; at < p.End()+1; at += .077 {
+			x, v := p.At(at)
+			y, u := q.At(at)
+			if x != y || u != v || !p.Near(p.Frame.LatLon(x.X, x.Y), .001) {
+				t.Fatalf("changed map sample %v: %v vs %v", at, x, y)
+			}
+		}
+	}
+}

@@ -4,12 +4,13 @@ import (
 	"context"
 	"log"
 	"slices"
+	"time"
 
 	"geoguesser/internal/flights"
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
-	"geoguesser/internal/weather"
+	"geoguesser/internal/sound"
 )
 
 // finder looks for where a round was recorded. The window knows the solver only
@@ -60,7 +61,18 @@ func find(ctx context.Context, r game.Round, sky places, progress func(float64))
 		return a, better, err
 	}
 	// The weather of everywhere is only fetched for the few places left.
-	a, err = rec.SolveWide(ctx, r.Slack, r.Tracks, geo.World, sky.terrain, (*weather.Weather)(nil).Air, sky.air, progress)
+	// The initial atmosphere depends only on the day. All flights in
+	// the same day can share the same immutable integrals.
+	var days [367]*sound.Air
+	seasonal := func(_ geo.LatLon, t float64) *sound.Air {
+		at := time.Unix(int64(t), 0)
+		i := at.YearDay()
+		if days[i] == nil {
+			days[i] = sound.UsualAir(at)
+		}
+		return days[i]
+	}
+	a, err = rec.SolveWide(ctx, r.Slack, r.Tracks, geo.World, sky.terrain, seasonal, sky.air, progress)
 	if err == nil && fetch != nil {
 		if _, _, err = fetch(a.Heard()); err == nil && better != nil {
 			a, err = rec.Sharpen(ctx, a, better, sky.terrain, sky.air, func(float64) {})

@@ -763,7 +763,7 @@ func (a *app) clickMap(x, y float32, r ui.Rect) {
 	c := a.camera.Peek()
 	best, hex := float32(14), uint32(0)
 	for _, p := range a.planes {
-		if at, _, ok := p.at(a.now()); ok && p.kind != flights.Jet {
+		if at, _, ok := p.at(a.now()); ok && (p.kind != flights.Jet || a.prefs.Traffic == 0) {
 			px, py := c.toScreen(at, r)
 			if d := float32(math.Hypot(float64(px-x), float64(py-y))); d < best {
 				best, hex = d, p.track.Hex
