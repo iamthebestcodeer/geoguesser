@@ -285,6 +285,29 @@ func turnCourse(f *flight, start, duration float64) *sound.Path {
 			points = append(points, p)
 		}
 	}
+	// In a steady bank the mean of the endpoint velocity directions
+	// points along the chord. If the reported vectors already agree to
+	// within a degree, replacing them would blur the start and end of
+	// each bank. Ignore long intervals and nearly stationary reports.
+	var sum float64
+	var count int
+	for i := 1; i < len(points); i++ {
+		a, b := points[i-1], points[i]
+		if b.T-a.T < 1 || b.T-a.T > 5 {
+			continue
+		}
+		x, y := geo.NewFrame(geo.LatLon{Lat: a.Lat, Lon: a.Lon}).XY(geo.LatLon{Lat: b.Lat, Lon: b.Lon})
+		vx, vy := float64(a.VE+b.VE), float64(a.VN+b.VN)
+		if math.Hypot(x, y) < 1 || math.Hypot(vx, vy) < 1 {
+			continue
+		}
+		angle := math.Atan2(x*vy-y*vx, x*vx+y*vy)
+		sum += angle * angle
+		count++
+	}
+	if count >= 3 && sum <= float64(count)*(math.Pi/180)*(math.Pi/180) {
+		return f.path
+	}
 	for i := 1; i+1 < len(points); i++ {
 		a, p, b := points[i-1], &points[i], points[i+1]
 		if p.T-a.T < 1 || b.T-p.T < 1 || b.T-a.T > 10 {
@@ -307,12 +330,12 @@ func turnCourse(f *flight, start, duration float64) *sound.Path {
 	return f.path
 }
 
-// Fit position separately for clocks within two seconds. Even a
+// Fit position separately for clocks within four seconds. Even a
 // fraction of a second can change the inferred range during a bank.
 func (rec *Recording) polishJet(ctx context.Context, s *search, g Guess, slack float64, bufs []buffers) Guess {
-	var fits [17]spot
+	var fits [33]spot
 	sound.Parallel(len(fits), func(w, i int) {
-		clock := g.Clock + float64(i-8)*.25
+		clock := g.Clock + float64(i-len(fits)/2)*.25
 		if math.Abs(clock) > slack || ctx.Err() != nil {
 			return
 		}
@@ -334,7 +357,7 @@ func (rec *Recording) polishJet(ctx context.Context, s *search, g Guess, slack f
 		}
 	}
 	peak := fits[k]
-	if peak.score <= 0 || geo.Distance(g.Spot, peak.at) >= apart {
+	if peak.score <= 0 {
 		return g
 	}
 	if k > 0 && k+1 < len(fits) {
@@ -354,7 +377,7 @@ func (rec *Recording) polishJet(ctx context.Context, s *search, g Guess, slack f
 	total, all := c.judge(rec.fine, peak.at, b)
 	out := c.guess(rec.fine, peak.at, total, all, b)
 	out.Clock = peak.clock
-	if out.Score >= rivalFraction*g.Score && out.Clear >= minClear && geo.Distance(g.Spot, peak.at) < apart {
+	if out.Score >= rivalFraction*g.Score && out.Clear >= minClear && (geo.Distance(g.Spot, peak.at) < apart || out.Score > g.Score) {
 		return out
 	}
 	return g
