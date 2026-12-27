@@ -69,7 +69,9 @@ For anything before the last six hours, and for the whole world, the flights of
 that day come from [adsb.lol](https://adsb.lol)'s archive, which adds a day early
 on the next. A day is about 4 GB, of which a search downloads a few hundred MB:
 first where every aircraft was, every ten seconds, for the half hours in question.
-Those rule out all but some 30 aircraft, and only of these it gets the full tracks.
+Each shortlist requests detailed tracks for up to 30 aircraft. A search
+with an uncertain clock can request separate shortlists for the stated
+time and for possible clock corrections.
 If only the day is known, the positions alone are about 1 GB. What was downloaded
 is kept for the next search, up to some 2 GB.
 
@@ -113,8 +115,11 @@ Delete the folder to be rid of it. Within six hours,
 - How many jets make a note that can be followed is not known: one has been found
   in a real recording.
 - An answer no better than chance is marked as only a guess.
-- With the time left open, one aircraft does not tell the time and place both. Around
-  New York, up to half an hour of doubt, the time stated is then taken as right, and
+- With the time left open, one straight flight cannot tell the time and place
+  both. For a strong whine during a sharp turn, the regional solver can also
+  check a shifted clock on clips up to five minutes long with over ten seconds
+  and at most half an hour of uncertainty. This needs a detailed track. For
+  a straight pass the regional search still uses the stated time, and
   the app says how far each 10 seconds would move the place. Two aircraft may fit in
   several places. When the runner-up fits more than 85% as well, the answer may be
   chance, and the app says that no place stands out.
@@ -203,6 +208,39 @@ runner-up came to 89 to 100% of the best, so all would have been shown as places
 that do not stand out.
 
 The solver was improved while working with these three, so expect worse of others.
+
+### A turning jet with an uncertain clock
+
+The 90-second first harbor flyover is a single public example used during
+development. The tests below move its stated start and search the NY/NJ
+region within ±30 minutes, using archived traffic, terrain and regional
+weather. The desktop starts from rough tracks and fetches details for the
+shortlist. The figures are distances from the first guess to the published
+camera location.
+
+| Start stated late by | First turn search (bceb19e) | Refined turn (66ee9f9) | Residual timing error |
+|---|---:|---:|---:|
+| 12 min 15 s | 260 m | 220 m | 0.61 s early |
+| 24 min 11 s | 275 m | 220 m | 0.63 s early |
+
+The solver still marked both answers doubtful. The full regional day
+archive gave 220 m and 240 m. Both sources matched aircraft address
+`a38237`. Their day-level callsigns differed, so the flight number is
+unverified. In an offline replay serving requested tracks from that full
+archive, the earlier solver (ec5849c) missed by 54.4 km and 31.6 km
+respectively. Changing the cut to lengths between 60 and 120 seconds
+gave 209–263 m at the first offset. These are repeated measurements of
+one event. Two other harbor clips with propellers still missed by 5.4 km
+and 63.6 km with ±10 minutes of uncertainty.
+
+When no pair of flights agrees, the solver checks whether a turn explains
+most of a strong pitch sweep. It estimates headings from successive
+positions, searches plausible ranges and emission times, and repeats the
+search on detailed tracks. For a winning turn, it samples the spectrum
+around the fitted whine in 0.2 Hz steps and refines the clock between
+quarter-second trials. This costs extra work and can require another
+archive lookup. Straight tracks, featureless jet roar and worldwide
+searches do not get this fallback.
 
 ### Phones
 
