@@ -3,9 +3,11 @@
 package weather
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -32,6 +34,15 @@ var pressures = []int{1000, 975, 950, 925, 900, 850, 800, 700, 600, 500, 400}
 // Fetch gets the weather around the region from one day to another. Only the
 // region's own corners and middle are sent, never where anyone is.
 func Fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
+	return FetchRegional(ctx, "", from, to)
+}
+
+// FetchRegional can reuse the last completed historical request. Recent
+// forecasts keep changing, so they always go to the service.
+func FetchRegional(ctx context.Context, dir string, from, to time.Time) (*Weather, error) {
+	if time.Since(to) < 7*24*time.Hour {
+		dir = ""
+	}
 	var lats, lons []string
 	b := geo.Region
 	for i := range 3 {
@@ -44,7 +55,7 @@ func Fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
 	var w *Weather
 	var err error
 	for range 5 {
-		if w, err = fetch(ctx, lats, lons, from, to); err == nil || ctx.Err() != nil {
+		if w, err = request(ctx, lats, lons, from, to, dir); err == nil || ctx.Err() != nil {
 			break
 		}
 	}
@@ -52,6 +63,10 @@ func Fetch(ctx context.Context, from, to time.Time) (*Weather, error) {
 }
 
 func fetch(ctx context.Context, lats, lons []string, from, to time.Time) (*Weather, error) {
+	return request(ctx, lats, lons, from, to, "")
+}
+
+func request(ctx context.Context, lats, lons []string, from, to time.Time, dir string) (*Weather, error) {
 	vars := []string{"temperature_2m", "wind_speed_10m", "wind_direction_10m", "relative_humidity_2m"}
 	for _, p := range pressures {
 		for _, v := range []string{"temperature", "wind_speed", "wind_direction", "geopotential_height", "relative_humidity"} {
@@ -74,6 +89,14 @@ func fetch(ctx context.Context, lats, lons []string, from, to time.Time) (*Weath
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if data := readForecast(dir, req.URL.String()); data != nil {
+		if w, err := decode(bytes.NewReader(data), from); err == nil {
+			return w, nil
+		}
+	}
 	req.Header.Set("User-Agent", "geoguesser-desktop/0.1")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -83,11 +106,36 @@ func fetch(ctx context.Context, lats, lons []string, from, to time.Time) (*Weath
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("weather: %s", res.Status)
 	}
+	if dir == "" {
+		return decode(res.Body, from)
+	}
+	var data bytes.Buffer
+	w, err := decode(io.TeeReader(res.Body, &data), from)
+	if err == nil && ctx.Err() == nil && len(w.points) == len(lats) && w.complete() {
+		saveForecast(dir, req.URL.String(), data.Bytes())
+	}
+	return w, err
+}
+
+// A partial response may help the current solve, but should not make
+// missing data persist across future attempts.
+func (w *Weather) complete() bool {
+	for _, station := range w.points {
+		for _, layers := range station.hours {
+			if len(layers) == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func decode(body io.Reader, from time.Time) (*Weather, error) {
 	var raw []struct {
 		Latitude, Longitude, Elevation float64
 		Hourly                         map[string][]*float64
 	}
-	if err := json.NewDecoder(res.Body).Decode(&raw); err != nil {
+	if err := json.NewDecoder(body).Decode(&raw); err != nil {
 		return nil, fmt.Errorf("weather: %w", err)
 	}
 	w := &Weather{}

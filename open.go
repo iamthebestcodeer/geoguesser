@@ -358,7 +358,7 @@ func (a *app) flightsOf(ctx context.Context, from, to float64, world bool, tell 
 	air := make(chan reply, 1)
 	if !world {
 		go func() {
-			w, err := weather.Fetch(ctx, time.Unix(int64(from), 0).Add(-time.Hour), time.Unix(int64(to), 0).Add(2*time.Hour))
+			w, err := weather.FetchRegional(ctx, a.dir, time.Unix(int64(from), 0).Add(-time.Hour), time.Unix(int64(to), 0).Add(2*time.Hour))
 			air <- reply{w, err}
 		}()
 	}
