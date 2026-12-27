@@ -218,23 +218,43 @@ weather. The desktop starts from rough tracks and fetches details for the
 shortlist. The figures are distances from the first guess to the published
 camera location.
 
-| Start stated late by | First turn search (bceb19e) | Refined turn (66ee9f9) | Residual timing error |
-|---|---:|---:|---:|
-| 12 min 15 s | 260 m | 220 m | 0.61 s early |
-| 24 min 11 s | 275 m | 220 m | 0.63 s early |
+| Start stated late by | First turn search (bceb19e) | Refined turn (66ee9f9) | With observed winds (ef57c3e) | Latest timing error |
+|---|---:|---:|---:|---:|
+| 12 min 15 s | 260 m | 220 m | 82 m | 0.10 s late |
+| 24 min 11 s | 275 m | 220 m | 84 m | 0.14 s late |
 
-The solver still marked both answers doubtful. The full regional day
-archive gave 220 m and 240 m. Both sources matched aircraft address
-`a38237`. Their day-level callsigns differed, so the flight number is
-unverified. In an offline replay serving requested tracks from that full
-archive, the earlier solver (ec5849c) missed by 54.4 km and 31.6 km
-respectively. Changing the cut to lengths between 60 and 120 seconds
-gave 209–263 m at the first offset. These are repeated measurements of
-one event. Two other harbor clips with propellers still missed by 5.4 km
-and 63.6 km with ±10 minutes of uncertainty.
+The solver still marked both answers doubtful. With the original clock,
+97 seconds late and 177 seconds early, the same 90-second clip gave
+85, 96 and 96 m. All five matched aircraft address `a38237`. The full
+day archive and on-demand traces give different callsigns for that address,
+so the flight number is unverified. With networking disabled and incomplete
+detailed tracks, the latter three searches missed by tens of kilometres.
+
+The results depend on the cut. Replaying nine overlapping cuts from 60 to
+120 seconds long with the first offset and serving detailed tracks from
+the full regional archive gave 63–263 m, with six under 100 m. These are
+repeated measurements of one event. Two other harbor clips with propellers
+previously missed by 5.4 km and 63.6 km with ±10 minutes of uncertainty.
+
+The desktop and regional `real -quick` can check the final jet fit against
+[airport wind reports from Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/request/download.phtml).
+The request covers a whole UTC day across NY, NJ, CT, PA and DE. It sends
+no candidate coordinates, audio or time of day. The desktop caches one
+response for up to seven days. At least three stations within 50 km must
+have observations within half an hour. Their distance-weighted geometric
+median corrects the forecast wind below 1 km, with the correction fading
+to zero at 2 km. Actual wind aloft can differ from this estimate. Missing
+reports or a failed request leave the forecast in use.
+
+`go test ./internal/solver -run TestJetWindSweep -v` checks 24 synthetic
+passes with different headings, heights, pitches, speeds and winds. With
+accurate tracks and wind, 12 of 12 landed within 100 m (34 m median).
+With delayed velocity reports and a 1 m/s wind error, 3 of 12 did (137 m
+median). These simulations use a single aircraft and the solver's own
+sound model.
 
 When no pair of flights agrees, the solver checks whether a turn explains
-most of a strong pitch sweep. It estimates headings from successive
+most of a strong pitch sweep. It checks reported headings against successive
 positions, searches plausible ranges and emission times, and repeats the
 search on detailed tracks. For a winning turn, it samples the spectrum
 around the fitted whine in 0.2 Hz steps and refines the clock between
