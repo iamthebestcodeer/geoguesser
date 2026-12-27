@@ -218,21 +218,22 @@ weather. The desktop starts from rough tracks and fetches details for the
 shortlist. The figures are distances from the first guess to the published
 camera location.
 
-| Start stated late by | First turn search (bceb19e) | Refined turn (66ee9f9) | With observed winds (ef57c3e) | Latest timing error |
-|---|---:|---:|---:|---:|
-| 12 min 15 s | 260 m | 220 m | 82 m | 0.10 s late |
-| 24 min 11 s | 275 m | 220 m | 84 m | 0.14 s late |
+| Start stated late by | First turn search (bceb19e) | Refined turn (66ee9f9) | With observed winds (ef57c3e) | Joint heading fit | Latest timing error |
+|---|---:|---:|---:|---:|---:|
+| 12 min 15 s | 260 m | 220 m | 82 m | 20 m | 0.19 s late |
+| 24 min 11 s | 275 m | 220 m | 84 m | 17 m | 0.18 s late |
 
 The solver still marked both answers doubtful. With the original clock,
 97 seconds late and 177 seconds early, the same 90-second clip gave
-85, 96 and 96 m. All five matched aircraft address `a38237`. The full
+23 m in each case, down from 85, 96 and 96 m. All five matched aircraft address `a38237`. The full
 day archive and on-demand traces give different callsigns for that address,
 so the flight number is unverified. With networking disabled and incomplete
 detailed tracks, the latter three searches missed by tens of kilometres.
 
 The results depend on the cut. Replaying nine overlapping cuts from 60 to
 120 seconds long with the first offset and serving detailed tracks from
-the full regional archive gave 63–263 m, with six under 100 m. These are
+the full regional archive gave seven errors of 16–47 m and two of 259
+and 263 m. Before the heading fit, errors were 63–263 m. These are
 repeated measurements of one event. Two other harbor clips with propellers
 previously missed by 5.4 km and 63.6 km with ±10 minutes of uncertainty.
 
@@ -248,15 +249,21 @@ reports or a failed request leave the forecast in use.
 
 `go test ./internal/solver -run TestJetWindSweep -v` checks 24 synthetic
 passes with different headings, heights, pitches, speeds and winds. With
-accurate tracks and wind, 12 of 12 landed within 100 m (34 m median).
-With delayed velocity reports and a 1 m/s wind error, 3 of 12 did (137 m
-median). These simulations use a single aircraft and the solver's own
+accurate tracks and wind, seven landed within 50 m and all 12 within
+100 m (34 m median). With delayed velocity reports and a 1 m/s wind
+error, none landed within 50 m and four within 100 m (130 m median). These simulations use a single aircraft and the solver's own
 sound model.
 
 When no pair of flights agrees, the solver checks whether a turn explains
 most of a strong pitch sweep. It checks reported headings against successive
 positions, searches plausible ranges and emission times, and repeats the
-search on detailed tracks. For a winning turn, it samples the spectrum
+search on detailed tracks. When headings repeatedly disagree with the
+positions, the solver fits adjacent headings together. On a circular
+arc, the direction between two fixes bisects their headings. The fit
+balances that constraint against the reported directions and preserves
+speed and climb rate. It skips long gaps and implausible motion.
+
+For a winning turn, it samples the spectrum
 around the fitted whine in 0.2 Hz steps and refines the clock between
 quarter-second trials. This costs extra work and can require another
 archive lookup. Straight tracks, featureless jet roar and worldwide

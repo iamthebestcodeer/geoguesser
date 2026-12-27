@@ -99,7 +99,7 @@ func TestJetWindSweep(t *testing.T) {
 	}
 	for _, noisy := range []bool{false, true} {
 		var distances []float64
-		hits := 0
+		hits, closeHits := 0, 0
 		for i := range 12 {
 			k := i
 			if noisy {
@@ -157,6 +157,9 @@ func TestJetWindSweep(t *testing.T) {
 			}
 			d := geo.Distance(a.Spot, center)
 			distances = append(distances, d)
+			if d < 50 {
+				closeHits++
+			}
 			if d < 100 {
 				hits++
 			}
@@ -166,9 +169,39 @@ func TestJetWindSweep(t *testing.T) {
 		}
 		slices.Sort(distances)
 		median := (distances[5] + distances[6]) / 2
-		t.Logf("noisy %t, under 100 m %d/12, median %.1f m, max %.1f m", noisy, hits, median, distances[11])
+		t.Logf("noisy %t, under 50 m %d/12, under 100 m %d/12, median %.1f m, max %.1f m", noisy, closeHits, hits, median, distances[11])
 		if (!noisy && hits < 11) || median > 200 || distances[11] > 500 {
 			t.Errorf("noisy %t, unexpected distances %v", noisy, distances)
+		}
+	}
+}
+
+// A constant-speed arc crosses the ±π angle boundary. A common
+// direction error should shrink without altering climb or ground speed.
+func TestFitHeadings(t *testing.T) {
+	frame := geo.NewFrame(center)
+	const rate = .04
+	const speed = 100.
+	const bias = .06
+	var points []flights.Point
+	for i := -6; i <= 6; i++ {
+		dt := float64(i) * 2
+		a := math.Pi + rate*dt
+		q := frame.LatLon(speed*math.Sin(a)/rate, -speed*math.Cos(a)/rate)
+		points = append(points, flights.Point{T: dt, Lat: q.Lat, Lon: q.Lon, VE: float32(speed * math.Cos(a+bias)), VN: float32(speed * math.Sin(a+bias)), VU: -3})
+	}
+	// A separate report after a gap must have no effect on the fit.
+	last := flights.Point{T: 100, VE: 70, VN: 70}
+	points = append(points, last)
+	fitHeadings(points)
+	if points[len(points)-1] != last {
+		t.Fatal("changed isolated fix")
+	}
+	for _, p := range points[:len(points)-1] {
+		x, y := float64(p.VE), float64(p.VN)
+		a := math.Pi + rate*p.T
+		if math.Abs(math.Hypot(x, y)-speed) > .001 || p.VU != -3 || math.Hypot(x-speed*math.Cos(a), y-speed*math.Sin(a)) > speed*bias/2 {
+			t.Fatalf("bad heading correction at %.1f: %v", p.T, p)
 		}
 	}
 }

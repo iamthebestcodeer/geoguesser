@@ -274,8 +274,8 @@ func chordMidpoints(ps []flights.Point) []flights.Point {
 }
 
 // During a bank the reported velocity and the sequence of positions
-// can disagree by several degrees. A centred chord estimates course
-// independently. Keep the reported speed, since small timestamp errors
+// can disagree by several degrees. Use adjacent positions to check the
+// reported course. Keep the reported speed, since small timestamp errors
 // would otherwise create large spurious changes in pitch.
 func turnCourse(f *flight, start, duration float64) *sound.Path {
 	// Keep the projection local even when the requested archive spans an hour.
@@ -290,7 +290,7 @@ func turnCourse(f *flight, start, duration float64) *sound.Path {
 	// within a degree, replacing them would blur the start and end of
 	// each bank. Ignore long intervals and nearly stationary reports.
 	var sum float64
-	var count int
+	var count, inconsistent int
 	for i := 1; i < len(points); i++ {
 		a, b := points[i-1], points[i]
 		if b.T-a.T < 1 || b.T-a.T > 5 {
@@ -302,25 +302,34 @@ func turnCourse(f *flight, start, duration float64) *sound.Path {
 			continue
 		}
 		angle := math.Atan2(x*vy-y*vx, x*vx+y*vy)
+		if math.Abs(angle) > math.Pi/180 {
+			inconsistent++
+		}
 		sum += angle * angle
 		count++
 	}
 	if count >= 3 && sum <= float64(count)*(math.Pi/180)*(math.Pi/180) {
 		return f.path
 	}
-	for i := 1; i+1 < len(points); i++ {
-		a, p, b := points[i-1], &points[i], points[i+1]
-		if p.T-a.T < 1 || b.T-p.T < 1 || b.T-a.T > 10 {
-			continue
+	// An isolated bad velocity affects at most two adjacent chords.
+	// Keep the centred estimate for isolated errors and sparse fixes.
+	if inconsistent > 2 {
+		fitHeadings(points)
+	} else {
+		for i := 1; i+1 < len(points); i++ {
+			a, p, b := points[i-1], &points[i], points[i+1]
+			if p.T-a.T < 1 || b.T-p.T < 1 || b.T-a.T > 10 {
+				continue
+			}
+			fr := geo.NewFrame(geo.LatLon{Lat: a.Lat, Lon: a.Lon})
+			x, y := fr.XY(geo.LatLon{Lat: b.Lat, Lon: b.Lon})
+			speed := math.Hypot(float64(p.VE), float64(p.VN))
+			d := math.Hypot(x, y)
+			if d < 1 || math.Abs(d/(b.T-a.T)-speed) > .15*speed {
+				continue
+			}
+			p.VE, p.VN = float32(x*speed/d), float32(y*speed/d)
 		}
-		fr := geo.NewFrame(geo.LatLon{Lat: a.Lat, Lon: a.Lon})
-		x, y := fr.XY(geo.LatLon{Lat: b.Lat, Lon: b.Lon})
-		speed := math.Hypot(float64(p.VE), float64(p.VN))
-		d := math.Hypot(x, y)
-		if d < 1 || math.Abs(d/(b.T-a.T)-speed) > .15*speed {
-			continue
-		}
-		p.VE, p.VN = float32(x*speed/d), float32(y*speed/d)
 	}
 	for _, path := range sound.Paths(points) {
 		if path.Start <= start && path.End() >= start {
@@ -381,4 +390,63 @@ func (rec *Recording) polishJet(ctx context.Context, s *search, g Guess, slack f
 		return out
 	}
 	return g
+}
+
+// fitHeadings reconciles the reported velocity directions with the
+// displacements between fixes. For a constant-speed circular arc the
+// chord bisects the endpoint headings. If its angular residual is e,
+// the two heading corrections should sum to 2e. Minimize the squared
+// corrections plus the squared errors in those sums. The resulting
+// normal equations are tridiagonal. Preserve speed and vertical rate.
+func fitHeadings(points []flights.Point) {
+	type row struct {
+		diag, rhs float64
+		linked    bool
+	}
+	eq := make([]row, len(points))
+	for i := range eq {
+		eq[i].diag = 1
+	}
+	for i := 1; i < len(points); i++ {
+		a, b := points[i-1], points[i]
+		dt := b.T - a.T
+		if dt < 1 || dt > 5 {
+			continue
+		}
+		x, y := geo.NewFrame(geo.LatLon{Lat: a.Lat, Lon: a.Lon}).XY(geo.LatLon{Lat: b.Lat, Lon: b.Lon})
+		vx, vy := float64(a.VE+b.VE), float64(a.VN+b.VN)
+		speed := math.Hypot(vx, vy) / 2
+		if speed < 1 || math.Abs(math.Hypot(x, y)/dt-speed) > .15*speed {
+			continue
+		}
+		err := math.Atan2(y*vx-x*vy, x*vx+y*vy)
+		if math.Abs(err) > math.Pi/12 {
+			continue
+		}
+		eq[i].linked = true
+		for j := i - 1; j <= i; j++ {
+			eq[j].diag++
+			eq[j].rhs += 2 * err
+		}
+	}
+	for i, r := range eq {
+		if r.linked {
+			prev := eq[i-1]
+			eq[i].diag -= 1 / prev.diag
+			eq[i].rhs -= prev.rhs / prev.diag
+		}
+	}
+	next := 0.0
+	for i := len(points) - 1; i >= 0; i-- {
+		r := eq[i]
+		angle := (r.rhs - next) / r.diag
+		sn, cs := math.Sincos(angle)
+		p := &points[i]
+		x, y := float64(p.VE), float64(p.VN)
+		p.VE, p.VN = float32(cs*x-sn*y), float32(sn*x+cs*y)
+		next = 0
+		if r.linked {
+			next = angle
+		}
+	}
 }
