@@ -123,6 +123,7 @@ var ErrNothing = errors.New("no aircraft in the flight data matches this recordi
 type AirAt func(at geo.LatLon, t float64) *sound.Air
 
 type flight struct {
+	full   func() *sound.Path // lazy refinement for wide searches
 	track  flights.Track
 	path   *sound.Path
 	air    *sound.Air

@@ -267,3 +267,27 @@ func TestLevelIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchPaths(t *testing.T) {
+	var pts []flights.Point
+	for _, t0 := range []float64{100, 500} {
+		for _, d := range []float64{0, 0.2, 2, 7, 12, 16.5} {
+			pts = append(pts, flights.Point{T: t0 + d, Alt: float32(550 + d), VN: 55, Lat: 40 + d/2000, Lon: -74})
+		}
+	}
+	want := Paths(pts)
+	n := 0
+	SearchPaths(pts, func(coarse *Path, full func() *Path) {
+		var got [8]*Path
+		Parallel(len(got), func(_, i int) { got[i] = full() })
+		for _, p := range got {
+			if p != got[0] || p.Start != coarse.Start || p.End() != want[n].End() || !slices.Equal(p.pos, want[n].pos) || !slices.Equal(p.vel, want[n].vel) {
+				t.Fatal("different refinement")
+			}
+		}
+		n++
+	})
+	if n != 2 {
+		t.Fatalf("found %d stretches", n)
+	}
+}

@@ -368,3 +368,26 @@ func TestClimbVisitsExactSpotOnce(t *testing.T) {
 		t.Fatalf("got %v score %g, want first tied peak %v", at, score, east)
 	}
 }
+
+func TestWideClockIndex(t *testing.T) {
+	const n = 2*clocksPerBucket + 3
+	s := search{start: 1.7e9, frames: 80}
+	clock := func(i int) float64 { return min(128.375, max(-128.375, float64(i-n/2)*clockStep)) }
+	for _, offset := range []float64{-270, -168, -60, -.1, 0, 40, 120, 168.375, 170} {
+		tr := leg(uint32(len(s.flights)+1), 100, 0, 0, 55, 0)
+		tr.Points = tr.Points[:4]
+		for i := range tr.Points {
+			tr.Points[i].T = s.start + offset + float64(i)*4
+		}
+		s.addCoarse([]flights.Track{tr}, sound.Clip{Start: s.start, Rate: 8000}, still)
+	}
+	bins := s.ballotIndex(n, clock)
+	for i := range n {
+		start := s.start + clock(i)
+		for k, f := range s.flights {
+			if f.path.End() >= start-Before && f.path.Start <= start+40 && !slices.Contains(bins[i/clocksPerBucket], k) {
+				t.Fatalf("lost flight %d at clock %g", k, clock(i))
+			}
+		}
+	}
+}

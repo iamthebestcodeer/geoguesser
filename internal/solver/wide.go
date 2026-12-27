@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"sort"
 	"sync/atomic"
 	"time"
 
@@ -179,6 +180,18 @@ type vote struct {
 	score float32
 }
 
+func (s *search) addCoarse(tracks []flights.Track, clip sound.Clip, rough AirAt) {
+	for _, t := range tracks {
+		sound.SearchPaths(t.Points, func(p *sound.Path, full func() *sound.Path) {
+			first := len(s.flights)
+			s.fly(t, p, clip, rough)
+			for i := first; i < len(s.flights); i++ {
+				s.flights[i].full = full
+			}
+		})
+	}
+}
+
 // SolveWide is Solve for a recording whose time is only known to within slack
 // seconds each way, which tracks must cover too, and for any number of flights: the
 // whole world's will do. rough tells the air for the first search, without waiting; air may
@@ -204,11 +217,7 @@ func (rec *Recording) SolveWide(ctx context.Context, slack float64, tracks []fli
 	if s.frames == 0 {
 		return Answer{}, errors.New("the recording is too short")
 	}
-	for _, t := range tracks {
-		for _, p := range sound.PathsEvery(t.Points, 4) {
-			s.fly(t, p, clip, rough)
-		}
-	}
+	s.addCoarse(tracks, clip, rough)
 	coarse := rec.coarse
 	hums, usualHum := passes(ctx, coarse.hum, humSpeeds, humDists, perHum, func(f float64) { progress(0.2 * f) })
 	tones, usualTone := passes(ctx, coarse.tone, toneSpeeds, toneDists, perTone, func(f float64) { progress(0.2 + 0.1*f) })
@@ -217,14 +226,26 @@ func (rec *Recording) SolveWide(ctx context.Context, slack float64, tracks []fli
 	}
 	s.detectHum, s.detectTone = usualHum, usualTone
 	stage("passes")
+	// These cannot vote even at exactly the right speed. Keep the
+	// original order of the remaining passes for tied votes.
+	for _, list := range []struct {
+		rows  [][]pass
+		usual float32
+	}{{hums, usualHum}, {tones, usualTone}} {
+		for i, row := range list.rows {
+			list.rows[i] = slices.DeleteFunc(row, func(p pass) bool { return p.score-list.usual < leastVote })
+		}
+	}
 
 	n := int(math.Ceil(slack / clockStep)) // none, with the time known
 	found := make([][]spot, 2*n+1)
+	clock := func(i int) float64 { return min(slack, max(-slack, float64(i-n)*clockStep)) }
+	buckets := s.ballotIndex(len(found), clock)
 	most := min(perClock, max(1, glances/len(found)))
 	var done atomic.Int64
 	sound.Parallel(len(found), func(_, i int) {
 		if ctx.Err() == nil {
-			found[i] = s.ballot(min(slack, max(-slack, float64(i-n)*clockStep)), hums, tones, area, most)
+			found[i] = s.ballot(clock(i), buckets[i/clocksPerBucket], hums, tones, area, most)
 		}
 		progress(0.3 + 0.3*float64(done.Add(1))/float64(len(found)))
 	})
@@ -318,14 +339,34 @@ func (rec *Recording) SolveWide(ctx context.Context, slack float64, tracks []fli
 	return conclude(guesses, Answer{Took: time.Since(began), Tried: tried, Slack: slack})
 }
 
+// Index a few minutes of clock hypotheses together. Use the exact
+// floating-point comparisons from ballot at both ends of each bucket.
+const clocksPerBucket = 32
+
+func (s *search) ballotIndex(n int, clock func(int) float64) [][]int {
+	bins := make([][]int, (n+clocksPerBucket-1)/clocksPerBucket)
+	duration := float64(s.frames) * sound.FrameHop
+	for i := range s.flights {
+		path := s.flights[i].path
+		lo := sort.Search(len(bins), func(b int) bool {
+			last := min(n, (b+1)*clocksPerBucket) - 1
+			return s.start+clock(last)+duration >= path.Start
+		})
+		for j := lo; j < len(bins) && s.start+clock(j*clocksPerBucket)-Before <= path.End(); j++ {
+			bins[j] = append(bins[j], i)
+		}
+	}
+	return bins
+}
+
 // ballot has every flight say, for one clock, where the passes it may have made
 // would have been heard, and returns the places that several agree on: with the
 // time open, one alone would leave its whole path.
-func (s *search) ballot(clock float64, hums, tones [][]pass, area geo.Box, most int) []spot {
+func (s *search) ballot(clock float64, indices []int, hums, tones [][]pass, area geo.Box, most int) []spot {
 	var votes []vote
 	start := s.start + clock
 	end := start + float64(s.frames)*sound.FrameHop
-	for i := range s.flights {
+	for _, i := range indices {
 		f := &s.flights[i]
 		if f.path.End() < start-Before || f.path.Start > end {
 			continue
@@ -355,6 +396,13 @@ func (s *search) ballot(clock float64, hums, tones [][]pass, area geo.Box, most 
 					if left >= t+every {
 						break
 					}
+					score := p.score - s.detect(f) // or many faint ones would outvote a clear one
+					if kk != k {
+						score *= 0.9
+					}
+					if score < leastVote {
+						continue
+					}
 					pos, vel := f.path.At(left)
 					at := f.path.Frame.LatLon(pos.X, pos.Y)
 					up := pos.Z - s.terrain.Rough(at)
@@ -363,13 +411,6 @@ func (s *search) ballot(clock float64, hums, tones [][]pass, area geo.Box, most 
 					}
 					off := math.Sqrt(max(0, p.dist*p.dist-up*up))
 					h := max(1, math.Hypot(vel.X, vel.Y))
-					score := p.score - s.detect(f) // or many faint ones would outvote a clear one
-					if kk != k {
-						score *= 0.9
-					}
-					if score < leastVote {
-						continue
-					}
 					for _, side := range [2]float64{1, -1} {
 						q := f.path.Frame.LatLon(pos.X-vel.Y/h*off*side, pos.Y+vel.X/h*off*side)
 						if !area.Contains(q) {
@@ -518,13 +559,11 @@ func (s *search) around(p spot) *search {
 		if f.path.End() < start-Before-60 || f.path.Start > end+60 || !f.path.Near(p.at, far) {
 			continue
 		}
-		for _, q := range sound.Paths(f.track.Points) {
-			if math.Abs(q.Start-f.path.Start) < 1 { // the same stretch
-				full := f
-				full.path = q
-				c.flights = append(c.flights, full)
-			}
+		if f.full != nil {
+			f.path = f.full()
+			f.full = nil
 		}
+		c.flights = append(c.flights, f)
 	}
 	return &c
 }

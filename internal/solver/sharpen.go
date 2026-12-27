@@ -50,11 +50,7 @@ func (rec *Recording) Sharpen(ctx context.Context, a Answer, tracks []flights.Tr
 	if s.frames == 0 {
 		return a, errors.New("the recording is too short")
 	}
-	for _, t := range tracks {
-		for _, p := range sound.PathsEvery(t.Points, 4) {
-			s.fly(t, p, clip, air)
-		}
-	}
+	s.addCoarse(tracks, clip, air)
 	fine := rec.fine
 	bufs := make([]buffers, sound.Workers())
 	for i := range bufs {

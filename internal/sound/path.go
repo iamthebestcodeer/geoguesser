@@ -4,6 +4,7 @@ package sound
 
 import (
 	"math"
+	"sync"
 
 	"geoguesser/internal/flights"
 	"geoguesser/internal/geo"
@@ -65,6 +66,19 @@ func Paths(points []flights.Point) []*Path { return PathsEvery(points, pathStep)
 // PathsEvery is Paths with samples farther apart, which take less memory.
 func PathsEvery(points []flights.Point, step float64) []*Path {
 	var out []*Path
+	stretches(points, func(pts []flights.Point) { out = append(out, newPath(pts, step)) })
+	return out
+}
+
+// SearchPaths supplies a coarse trajectory and a concurrency-safe way
+// to refine only that stretch. Nearby guesses share the refinement.
+func SearchPaths(points []flights.Point, add func(*Path, func() *Path)) {
+	stretches(points, func(pts []flights.Point) {
+		add(newPath(pts, 4), sync.OnceValue(func() *Path { return newPath(pts, pathStep) }))
+	})
+}
+
+func stretches(points []flights.Point, add func([]flights.Point)) {
 	points = spaced(points)
 	for i := 0; i < len(points); {
 		j := i + 1
@@ -72,17 +86,27 @@ func PathsEvery(points []flights.Point, step float64) []*Path {
 			j++
 		}
 		if j-i >= 3 {
-			out = append(out, newPath(points[i:j], step))
+			add(points[i:j])
 		}
 		i = j
 	}
-	return out
 }
 
 // spaced leaves out reports that repeat a moment, which would have the
 // aircraft jump in no time.
 func spaced(in []flights.Point) []flights.Point {
 	const least = 0.4
+	// Keep an already ordered track by reference for lazy refinement.
+	ordered := true
+	for i := 1; i < len(in); i++ {
+		if !(in[i].T-in[i-1].T >= least) {
+			ordered = false
+			break
+		}
+	}
+	if ordered {
+		return in
+	}
 	out := make([]flights.Point, 0, len(in))
 	for _, p := range in {
 		if len(out) == 0 || p.T-out[len(out)-1].T >= least {
@@ -95,6 +119,11 @@ func spaced(in []flights.Point) []flights.Point {
 func newPath(pts []flights.Point, step float64) *Path {
 	mid := pts[len(pts)/2]
 	p := &Path{Frame: geo.NewFrame(geo.LatLon{Lat: mid.Lat, Lon: mid.Lon}), Start: pts[0].T, step: step}
+	// Allocate once even for a long, uninterrupted flight. The loop
+	// below still determines the endpoint for fractional steps.
+	if n := int((pts[len(pts)-1].T-p.Start)/step) + 1; n > 0 && n <= 1<<20 {
+		p.pos, p.vel = make([]Vec, 0, n), make([]Vec, 0, n)
+	}
 	at := func(q flights.Point) (Vec, Vec) {
 		x, y := p.Frame.XY(geo.LatLon{Lat: q.Lat, Lon: q.Lon})
 		return Vec{x, y, float64(q.Alt)}, Vec{float64(q.VE), float64(q.VN), float64(q.VU)}
