@@ -334,6 +334,10 @@ func (a *app) solve(r game.Round, rec *solver.Recording, measured time.Duration)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
 	terrain, air := a.terrain, a.roundWeather().Air
+	if !r.World && a.sky != nil && !r.Known {
+		sky, dir := a.sky, a.dir
+		rec.TurnAir = func(ctx context.Context, p geo.LatLon, t float64) *sound.Air { return sky.RegionalWind(ctx, dir, p, t) }
+	}
 	if r.World {
 		air = a.skies.Air
 	}

@@ -12,6 +12,7 @@ import (
 	"geoguesser/internal/game"
 	"geoguesser/internal/geo"
 	"geoguesser/internal/solver"
+	"geoguesser/internal/sound"
 	"geoguesser/internal/weather"
 )
 
@@ -63,6 +64,7 @@ func realBench(args []string) error {
 		return err
 	}
 	ctx := context.Background()
+	defaultRegion := geo.Region
 	for i, r := range recordings {
 		if *only != 0 && *only != i+1 {
 			continue
@@ -96,6 +98,9 @@ func realBench(args []string) error {
 			}
 			fmt.Printf("%d aircraft, exact %v, after %s\n", len(tracks), exact == nil, time.Since(began).Round(time.Millisecond))
 			sky := places{terrain: terrain, air: wx.Air}
+			if !*world && r.region == defaultRegion {
+				sky.recording = &solver.Recording{Clip: clip, TurnAir: func(ctx context.Context, p geo.LatLon, t float64) *sound.Air { return wx.RegionalWind(ctx, dir, p, t) }}
+			}
 			if *world {
 				sky.air = weather.NewWorld(ctx, at.Add(-time.Hour), at.Add(3*time.Hour)).Air
 			}

@@ -136,6 +136,11 @@ func (rec *Recording) refineTurn(ctx context.Context, a Answer, f flight, terrai
 		return a, nil
 	}
 	f.air = air(a.Spot, start)
+	if rec.TurnAir != nil {
+		if local := rec.TurnAir(ctx, a.Spot, start); local != nil {
+			f.air = local
+		}
+	}
 	f.path = turnCourse(&f, start, rec.Clip.Duration())
 	s := search{start: rec.fine.hum.Start, frames: len(rec.fine.hum.Frames), terrain: terrain, detectTone: a.usual[1], detectHum: a.usual[0], flights: []flight{f}}
 	bufs := make([]buffers, sound.Workers())

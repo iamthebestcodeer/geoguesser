@@ -135,6 +135,8 @@ type flight struct {
 // Recording shares immutable measurements between the wide search, grid
 // search and track refinements of one solve. Use its methods sequentially.
 type Recording struct {
+	// TurnAir optionally supplies local winds for the winning regional jet.
+	TurnAir      func(context.Context, geo.LatLon, float64) *sound.Air
 	spec         *sound.Spectrogram
 	Clip         sound.Clip
 	fine, coarse sheets
